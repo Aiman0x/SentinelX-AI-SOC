@@ -89,7 +89,9 @@ function incidentFingerprint(org:string,rule:string,e:EventRow){
  if(rule==="SX-AUTH-003")return [org,rule,(e.source_ip||"").toLowerCase(),timeBucket].join("|");
  const indicator=rule.startsWith("SX-NET")?(e.destination_ip||e.source_ip||""): (e.source_ip||"");
  const eventType=rule==="SX-WAZUH-001"?(e.event_type||"").toLowerCase():"";
- return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),indicator.toLowerCase(),eventType,timeBucket].join("|");
+ const normalized=parse(e.normalized_json);
+ const wazuhRuleId=rule==="SX-WAZUH-001"?String(deepField(normalized,["ruleId","rule_id"])??""):"";
+ return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),indicator.toLowerCase(),eventType,wazuhRuleId,timeBucket].join("|");
 }
 async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>}>>{
  const ev=parse(e.normalized_json) as Record<string,unknown>;const raw=parse(e.raw_json);const text=(e.event_type+" "+e.message).toLowerCase();const out=[];
