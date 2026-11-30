@@ -11,7 +11,7 @@ crons = ["*/1 * * * *", "0 * * * *", "0 2 * * *", "0 3 * * 1"]
 
 [vars]
 ALLOWED_ORIGIN = "https://sentinelx-api-gateway.aiman132046.workers.dev,https://aiman0x.github.io"
-AP_READ_WINDOWS_TELEMETRY_URL = "https://cloud.activepieces.com/api/v1/webhooks/IGVyNQj1mZ0oX4EnqhH1l/sync"
+# Windows telemetry webhook URL is configured as a Worker secret (AP_READ_WINDOWS_TELEMETRY_SECRET_URL).
 
 [assets]
 directory = "../dist"
