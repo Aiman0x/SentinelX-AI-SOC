@@ -108,6 +108,11 @@ export function extractInvestigationContext(prompt, caseContext) {
     severity: stringValue(incident.severity) ?? stringValue(parsed.severity) ?? "unknown",
     host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
     eventTypes, eventText, indicators, queryContains,
+    cachedThreatIntel: asArray(parsed.cachedThreatIntelligence).filter(item => {
+      const payload = safeObject(item);
+      const expiresAt = typeof payload.expiresAt === "string" ? Date.parse(payload.expiresAt) : Number.NaN;
+      return payload.status === "complete" && Number.isFinite(expiresAt) && expiresAt > Date.now();
+    }),
     categories: { auth, process, privilege, network, malware },
     hypotheses,
     originalEventCount: events.length
