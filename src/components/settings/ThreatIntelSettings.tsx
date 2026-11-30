@@ -119,7 +119,7 @@ export function ThreatIntelSettings() {
         <input type="checkbox" className="mt-0.5" checked={allowExternalLookups} onChange={e => setAllowExternalLookups(e.target.checked)} disabled={busy} />
         <span><strong className="text-sx-ink">Authorize automatic external lookups.</strong> SentinelX may send syntactically valid, globally routable public IP addresses from this workspace's security events to the providers whose keys are configured. Private, loopback, link-local and documentation IPs are excluded. Do not enable this if your organization's policy prohibits third-party indicator sharing.</span>
       </label>
-      <p className="text-[10px] text-sx-mute">Keys are encrypted server-side with AES-GCM and shared only within this workspace. The scheduled service processes up to three distinct public IPs per minute and caches successful results for 24 hours. Provider results are reputation signals, not proof of compromise or attacker identity.</p>
+      <p className="text-[10px] text-sx-mute">Keys are encrypted server-side with AES-GCM and shared only within this workspace. The scheduled service processes up to three distinct public IPs per minute, with a conservative 400-indicator rolling 24-hour workspace cap, and caches successful results for 24 hours. Provider results are reputation signals, not proof of compromise or attacker identity.</p>
       {error && <p role="alert" className="text-xs text-sx-red">{error}</p>}
       {message && <p role="status" className="text-xs text-sx-gold break-words">{message}</p>}
       <div className="flex flex-wrap gap-2">
