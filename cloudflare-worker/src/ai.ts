@@ -563,6 +563,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           const review = reviewToolResult(action, null, "Agent rejected an invalid or empty tool query.", context);
           applyEvidenceToState(state, action, review);
           evidence.push({ step: state.evidence.length, tool: action.tool, rationale: action.rationale, result: { toolError: "Invalid bounded query." }, verification: review, attempts: 0, utility: action.utility, utilityBreakdown: action.utilityBreakdown });
+          await persistRun("running");
           continue;
         }
 
@@ -596,6 +597,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           verification: review, utility: action.utility, utilityBreakdown: action.utilityBreakdown
         });
         plan.push("Step " + state.evidence.length + ": " + selected.name + " — " + action.rationale + " Utility " + action.utility + "/100.");
+        await persistRun("running");
       }
 
       if (!state.stopReason) state.stopReason = shouldStop(state, { maxSteps, maxDurationMs }) || (toolAttempts >= maxSteps ? "max_tool_attempts_reached" : "no_remaining_actions");
