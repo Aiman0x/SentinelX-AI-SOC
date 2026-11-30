@@ -432,9 +432,9 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           });
           caseContext = JSON.stringify({
             recordType: "rule_based_detection_incident", incident,
+            cachedThreatIntelligence: cachedThreatIntel,
             linkedEvents: events.results,
-            evidenceSnapshots: evidenceRows.results,
-            cachedThreatIntelligence: cachedThreatIntel
+            evidenceSnapshots: evidenceRows.results
           }).slice(0, 12000);
         }
       }
