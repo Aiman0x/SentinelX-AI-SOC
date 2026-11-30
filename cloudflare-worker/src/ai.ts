@@ -520,6 +520,27 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
       let llmExplanationUsed = false;
       let llmExplanationIssue = configLoadIssue;
       const safeTask = maskSensitive(body.prompt + (caseContext ? "\n\nCASE CONTEXT (UNTRUSTED DATA):\n" + caseContext : ""));
+      let persistedStatus = "";
+      let persistenceIssue = "";
+      const buildRunPayload = (status: string, conclusion = "", assessment?: Record<string, unknown>) => ({
+        runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
+        status, engineMode, provider: selectedProvider, model: selectedModel, llmExplanationUsed,
+        plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion,
+        toolCalls: toolAttempts, maxSteps, maxDurationMs, retries: retryCount, stopReason: state.stopReason,
+        ...(assessment ? { evidenceAssessment: assessment } : {}),
+        accessMode: "read_only", generatedAt: new Date().toISOString(),
+        ...(llmExplanationIssue ? { llmExplanationIssue } : {})
+      });
+      const persistRun = async (status: string, conclusion = "", assessment?: Record<string, unknown>) => {
+        try {
+          await env.DB.prepare("INSERT INTO soc_records(id,org_id,entity_type,source_table,source_record_id,case_id,payload_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(org_id,entity_type,source_table,source_record_id) DO UPDATE SET case_id=excluded.case_id,payload_json=excluded.payload_json,updated_at=CURRENT_TIMESTAMP")
+            .bind(runAuditId, actor.organization_id, "agent_investigation", "ai_agent_runs", runAuditId, caseId || null, JSON.stringify(buildRunPayload(status, conclusion, assessment))).run();
+          persistedStatus = status;
+        } catch (error) {
+          persistenceIssue = error instanceof Error ? maskSensitive(error.message).slice(0, 220) : "Investigation progress could not be persisted.";
+        }
+      };
+      await persistRun("running");
 
       while (toolAttempts < maxSteps) {
         const stop = shouldStop(state, { maxSteps, maxDurationMs });
