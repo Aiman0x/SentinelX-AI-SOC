@@ -251,7 +251,7 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
           <p className="text-xs text-sx-mute">Report saved to the audit trail. Open the print-ready A4 version and choose “Save as PDF” in your browser's print dialog.</p>
           <button className="btn btn-gold btn-sm" disabled={!reportHtml} onClick={() => {
             if (!reportHtml) return;
-            const reportWindow = window.open("about:blank", "_blank", "noopener,noreferrer");
+            const reportWindow = window.open("about:blank", "_blank");
             if (!reportWindow) { toast("Allow pop-ups for SentinelX to open the print-ready report.", "error"); return; }
             reportWindow.document.open();
             reportWindow.document.write(reportHtml);
