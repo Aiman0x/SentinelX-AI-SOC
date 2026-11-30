@@ -27,7 +27,7 @@ type AgentResult = {
   plan: string[];
   hypotheses?: { id: string; label: string; status: string; confidence: string; evidence?: string[] }[];
   decisionLog?: Record<string, unknown>[];
-  timeline?: { time: string | null; source: string; eventType: string; eventId: string | null; host: string | null; username: string | null; sourceIp: string | null; destinationIp: string | null; process: string | null; parentProcess: string | null; finding: string | null; categories: string[] }[];
+  timeline?: { time: string | null; source: string; eventType: string; eventId: string | null; host: string | null; username: string | null; sourceIp: string | null; destinationIp: string | null; process: string | null; parentProcess: string | null; finding: string | null; categories: string[]; verified?: boolean; verificationNote?: string }[];
   attackChain?: { key: string; label: string }[];
   rootCause?: { summary: string; confidence: string; corroboratingSources: number; timelineEvents: number; caveats: string[] };
   steps: AgentStep[];
