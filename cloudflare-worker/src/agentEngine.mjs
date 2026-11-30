@@ -287,6 +287,7 @@ export function reviewToolResult(action, result, error, context) {
     return { status: "partial", summary: "Connector returned a non-empty response, but no row array was available for semantic review.", supportedFindings: [], gaps: ["Response shape does not expose event rows for matching."], contradictions: [], count };
   }
   let matches = 0;
+  let entityMatches = 0;
   let outOfWindow = 0;
   let missingTime = 0;
   let authFailures = false;
@@ -300,6 +301,7 @@ export function reviewToolResult(action, result, error, context) {
     const userMatch = context.username && normalizeText(item.username) === normalizeText(context.username);
     const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowText.includes(String(ip).toLowerCase()));
     if (hostMatch || userMatch || ipMatch) {
+      entityMatches++;
       const timeValue = item.observed_at ?? item.timestamp ?? item.time;
       const eventTime = typeof timeValue === "number" ? timeValue : typeof timeValue === "string" ? Date.parse(timeValue) : Number.NaN;
       const windowStart = context.startTime ? Date.parse(context.startTime) : Number.NaN;
@@ -308,6 +310,7 @@ export function reviewToolResult(action, result, error, context) {
         if (eventTime < windowStart || eventTime > windowEnd) { outOfWindow++; continue; }
       } else if (Number.isFinite(windowStart) && Number.isFinite(windowEnd)) {
         missingTime++;
+        continue;
       }
       matches++;
       const eventText = normalizeText([item.event_type, item.message, item.event_id, item.process_name, item.command_line].filter(Boolean).join(" "));
@@ -337,7 +340,9 @@ export function reviewToolResult(action, result, error, context) {
     supportedFindings,
     gaps: exact
       ? ["Source authenticity and the security meaning of each matching event still require analyst validation.", ...(missingTime ? [missingTime + " matching row(s) did not expose a timestamp for window verification."] : [])]
-      : outOfWindow ? ["Matching entities were present, but their event timestamps fell outside the investigation window."] : ["No exact host, account or IP match was found in returned rows."],
+      : outOfWindow ? ["Matching entities were present, but their event timestamps fell outside the investigation window."]
+      : missingTime ? ["Matching entities were present, but event timestamps were unavailable for the requested time window."]
+      : entityMatches ? ["Matching entities were present, but time-window verification was incomplete."] : ["No exact host, account or IP match was found in returned rows."],
     contradictions: [],
     count,
     signals
