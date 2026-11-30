@@ -536,7 +536,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         try {
           await env.DB.prepare("INSERT INTO soc_records(id,org_id,entity_type,source_table,source_record_id,case_id,payload_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(org_id,entity_type,source_table,source_record_id) DO UPDATE SET case_id=excluded.case_id,payload_json=excluded.payload_json,updated_at=CURRENT_TIMESTAMP")
             .bind(runAuditId, actor.organization_id, "agent_investigation", "ai_agent_runs", runAuditId, caseId || null, JSON.stringify(buildRunPayload(status, conclusion, assessment))).run();
-          persistedStatus = status;
+          persistedStatus = status; persistenceIssue = "";
         } catch (error) {
           persistenceIssue = error instanceof Error ? maskSensitive(error.message).slice(0, 220) : "Investigation progress could not be persisted.";
         }
