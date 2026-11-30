@@ -41,8 +41,11 @@ export function isPublicIpAddress(value) {
   // Only global-unicast 2000::/3 is eligible for external lookups.
   if ((words[0] & 0xe000) !== 0x2000) return false;
   if (words[0] === 0x2001 && words[1] === 0x0db8) return false; // documentation
+  if (words[0] === 0x2001 && words[1] === 0x0000) return false; // Teredo
   if (words[0] === 0x2001 && words[1] === 0x0002 && words[2] === 0) return false; // benchmarking
-  if (words[0] === 0x2001 && words[1] >= 0x0010 && words[1] <= 0x001f) return false; // ORCHID
+  if (words[0] === 0x2001 && words[1] >= 0x0010 && words[1] <= 0x001f) return false; // ORCHID v1
+  if (words[0] === 0x2001 && words[1] >= 0x0020 && words[1] <= 0x002f) return false; // ORCHID v2
+  if (words[0] === 0x2002) return false; // 6to4
   if (words[0] === 0x3fff && (words[1] & 0xfff0) === 0) return false; // documentation
   return true;
 }
@@ -58,6 +61,9 @@ function isPublicIPv4(octets) {
   if (a === 192 && b === 0 && c === 0) return false;
   if (a === 192 && b === 0 && c === 2) return false;
   if (a === 192 && b === 88 && c === 99) return false;
+  if (a === 192 && b === 31 && c === 196) return false;
+  if (a === 192 && b === 52 && c === 193) return false;
+  if (a === 192 && b === 175 && c === 48) return false;
   if (a === 198 && (b === 18 || b === 19)) return false;
   if (a === 198 && b === 51 && c === 100) return false;
   if (a === 203 && b === 0 && c === 113) return false;
