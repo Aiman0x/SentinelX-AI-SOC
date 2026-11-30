@@ -362,6 +362,7 @@ export function reviewToolResult(action, result, error, context) {
   let processExecution = false;
   let privilegeChange = false;
   let malwareFinding = false;
+  const matchedEvents = [];
   for (const row of rows) {
     const item = safeObject(row);
     const hostValue = item.host ?? item.hostname ?? item.computer_name;
@@ -373,7 +374,7 @@ export function reviewToolResult(action, result, error, context) {
     if (hostMatch || userMatch || ipMatch) {
       entityMatches++;
       const timeValue = item.observed_at ?? item.observedAt ?? item.timestamp ?? item.time;
-      const eventTime = typeof timeValue === "number" ? timeValue : typeof timeValue === "string" ? Date.parse(timeValue) : Number.NaN;
+      const eventTime = eventTimestamp(timeValue);
       const windowStart = context.startTime ? Date.parse(context.startTime) : Number.NaN;
       const windowEnd = context.endTime ? Date.parse(context.endTime) : Number.NaN;
       if (Number.isFinite(windowStart) && Number.isFinite(windowEnd) && Number.isFinite(eventTime)) {
@@ -384,11 +385,28 @@ export function reviewToolResult(action, result, error, context) {
       }
       matches++;
       const eventText = normalizeText([item.event_type, item.eventType, item.type, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.process, item.parentProcess, item.command_line, item.commandLine, item.finding, item.filePath, item.fileHash].filter(Boolean).join(" "));
-      if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
-      if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
-      if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
-      if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) privilegeChange = true;
-      if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventText)) malwareFinding = true;
+      const categories = [];
+      if (/fail|4625|failed_login/.test(eventText)) { authFailures = true; categories.push("auth_failure"); }
+      if (/success|4624|successful_login/.test(eventText)) { authSuccess = true; categories.push("auth_success"); }
+      if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) { processExecution = true; categories.push("suspicious_execution"); }
+      if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) { privilegeChange = true; categories.push("privilege_change"); }
+      if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventText)) { malwareFinding = true; categories.push("malware_finding"); }
+      if (["suricata", "zeek"].includes(action.tool)) categories.push("network_activity");
+      matchedEvents.push({
+        time: Number.isFinite(eventTime) ? new Date(eventTime).toISOString() : null,
+        source: stringValue(item.source) ?? action.tool,
+        eventType: stringValue(item.event_type ?? item.eventType ?? item.type) ?? "unknown",
+        eventId: stringValue(item.event_id ?? item.eventId),
+        host: stringValue(hostValue),
+        username: stringValue(userValue),
+        sourceIp: normalizeIpAddress(item.source_ip ?? item.sourceIp ?? item.src_ip ?? item.ip),
+        destinationIp: normalizeIpAddress(item.destination_ip ?? item.destinationIp ?? item.dst_ip),
+        process: stringValue(item.process_name ?? item.processName ?? item.process),
+        parentProcess: stringValue(item.parentProcess ?? item.parent_process),
+        finding: stringValue(item.finding ?? item.signature ?? item.ruleName),
+        categories
+      });
+      if (matchedEvents.length >= 50) break;
     }
   }
   const exact = matches > 0;
@@ -418,7 +436,8 @@ export function reviewToolResult(action, result, error, context) {
       : entityMatches ? ["Matching entities were present, but time-window verification was incomplete."] : ["No exact host, account or IP match was found in returned rows."],
     contradictions: [],
     count,
-    signals
+    signals,
+    matchedEvents
   };
 }
 
