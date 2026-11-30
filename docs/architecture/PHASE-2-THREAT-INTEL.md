@@ -14,7 +14,7 @@
 - Provider requests use fixed HTTPS endpoints, API keys in headers, manual redirect handling, bounded response sizes and an 8-second timeout.
 - Results are reduced to selected fields: country, ASN, network owner/ISP, network, reputation, abuse confidence, report counts, usage type and provider timestamps. Raw provider payloads and API keys are not persisted in the enrichment record.
 - Results are stored in the existing tenant-scoped `soc_records` table as `threat_intel_enrichment`, with a per-indicator cache, lease/claim state, retry state and 24-hour successful cache TTL.
-- Processing is capped at three distinct public IP indicators per workspace per minute. Partial provider failures retry after 10 minutes; successful provider results are not treated as proof of malicious activity.
+- Processing is capped at three distinct public IP indicators per workspace per minute and 400 indicator attempts per rolling 24 hours. Partial provider failures retry after 10 minutes; successful provider results are not treated as proof of malicious activity.
 - Every external lookup is preceded by an automation audit record. If the audit record cannot be written, the provider request is not made.
 - Recent enrichment records are exposed through an authenticated workspace-scoped API and displayed in Settings.
 - On-demand AI investigations for detection incidents now receive matching, unexpired cached enrichment records in their case context. The investigator is instructed to identify the provider/time and not confuse network ownership or country with attacker identity.
