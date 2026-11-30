@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyEvidenceToState, createInvestigationState, deterministicConclusion, extractInvestigationContext, planNextAction, reviewToolResult, shouldStop } from "./agentEngine.mjs";
+
+const tools = [
+  { id: "windows_security", health: "verified", query: { fields: ["limit","host","username","startTime","endTime","sinceMinutes","contains"].map(key => ({ key })) } },
+  { id: "sysmon", health: "verified", query: { fields: ["limit","host","startTime","endTime","sinceMinutes","contains"].map(key => ({ key })) } },
+  { id: "virustotal", health: "verified", query: { fields: [{key:"type"},{key:"indicator"}] } },
+  { id: "abuseipdb", health: "unverified", query: { fields: [{key:"type"},{key:"indicator"}] } },
+  { id: "suricata", health: "failed", query: { fields: [{key:"limit"},{key:"contains"}] } }
+];
+
+test("extracts case entities, time bounds, categories and public indicators", () => {
+  const context = extractInvestigationContext("Investigate failed logins from 8.8.8.8", JSON.stringify({
+    incident: { id: "case-1", title: "Failed logons", severity: "high", host: "DESKTOP-01", username: "alice", source_ip: "8.8.8.8", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" },
+    linkedEvents: [{ event_id: "evt-1", event_type: "windows_failed_login", source: "windows_security", host: "DESKTOP-01", username: "alice", source_ip: "8.8.8.8", observed_at: "2026-11-30T07:00:00Z" }]
+  }));
+  assert.equal(context.host, "DESKTOP-01");
+  assert.equal(context.username, "alice");
+  assert.equal(context.categories.auth, true);
+  assert.equal(context.indicators.find(x => x.value === "8.8.8.8").isPublic, true);
+  assert.equal(context.startTime, "2026-11-30T06:50:00.000Z");
+});
+
+test("planner prefers a verified relevant source and skips failed tools", () => {
+  const context = extractInvestigationContext("Investigate password spraying from 8.8.8.8", "");
+  context.categories.auth = true;
+  context.host = "WS-01";
+  const state = createInvestigationState(context);
+  const action = planNextAction(state, tools);
+  assert.equal(action.tool, "windows_security");
+  assert.ok(action.utility > 0);
+  assert.equal(planNextAction(state, tools).tool, "windows_security");
+  state.visited.add(action.actionKey);
+  const next = planNextAction(state, tools);
+  assert.notEqual(next.tool, "suricata");
+  assert.notEqual(next.tool, "windows_security");
+});
+
+test("replans after high-risk threat intelligence to prioritize network telemetry", () => {
+  const context = extractInvestigationContext("Investigate outbound network connection to 8.8.8.8", "");
+  context.categories.network = true;
+  const state = createInvestigationState(context);
+  const intelAction = planNextAction(state, tools);
+  assert.equal(intelAction.tool, "virustotal");
+  const review = reviewToolResult(intelAction, { data: { attributes: { last_analysis_stats: { malicious: 7 } } } }, null, context);
+  applyEvidenceToState(state, intelAction, review);
+  assert.equal(state.flags.highRiskIndicator, true);
+  const networkTools = tools.filter(x => ["suricata","zeek"].includes(x.id));
+  assert.equal(planNextAction(state, networkTools), null); // failed source is not trusted or selected
+});
+
+test("verifies host matches conservatively and records gaps", () => {
+  const context = extractInvestigationContext("Investigate DESKTOP-01", JSON.stringify({ incident: { host: "DESKTOP-01" } }));
+  const action = { tool: "windows_security", input: {}, goal: "cross_source_correlation", rationale: "test", utility: 80, actionKey: "x" };
+  const review = reviewToolResult(action, { count: 1, data: [{ host: "DESKTOP-01", event_type: "windows_failed_login" }] }, null, context);
+  assert.equal(review.status, "consistent");
+  assert.ok(review.gaps.length > 0);
+});
+
+test("stop conditions and deterministic conclusion are explicit", () => {
+  const context = extractInvestigationContext("Investigate a suspicious host", "");
+  const state = createInvestigationState(context, Date.now() - 50_000);
+  assert.equal(shouldStop(state, { maxSteps: 8, maxDurationMs: 45_000 }), "time_budget_reached");
+  state.stopReason = "time_budget_reached";
+  const conclusion = deterministicConclusion(state);
+  assert.match(conclusion, /read-only investigation/i);
+  assert.match(conclusion, /No containment, remediation/i);
+});
