@@ -152,7 +152,7 @@ export function createInvestigationState(context, startedAt = Date.now()) {
     evidence: [],
     decisionLog: [],
     hypotheses: context.hypotheses.map(item => ({ ...item, evidence: [] })),
-    flags: { highRiskIndicator: false, processObserved: false, authEventsFound: false, networkEvidenceFound: false },
+    flags: { highRiskIndicator: false, processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, networkEvidenceFound: false },
     stopReason: null
   };
 }
@@ -258,22 +258,47 @@ export function reviewToolResult(action, result, error, context) {
     return { status: "partial", summary: "Connector returned a non-empty response, but no row array was available for semantic review.", supportedFindings: [], gaps: ["Response shape does not expose event rows for matching."], contradictions: [], count };
   }
   let matches = 0;
+  let authFailures = false;
+  let authSuccess = false;
+  let processExecution = false;
+  let privilegeChange = false;
   for (const row of rows) {
     const item = safeObject(row);
     const rowText = JSON.stringify(item).toLowerCase();
     const hostMatch = context.host && normalizeText(item.host) === normalizeText(context.host);
     const userMatch = context.username && normalizeText(item.username) === normalizeText(context.username);
     const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowText.includes(String(ip).toLowerCase()));
-    if (hostMatch || userMatch || ipMatch) matches++;
+    if (hostMatch || userMatch || ipMatch) {
+      matches++;
+      const eventText = normalizeText([item.event_type, item.message, item.event_id, item.process_name, item.command_line].filter(Boolean).join(" "));
+      if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
+      if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
+      if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
+      if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) privilegeChange = true;
+    }
   }
   const exact = matches > 0;
+  const signals = {
+    authFailures: exact && authFailures,
+    authSuccess: exact && authSuccess,
+    processExecution: exact && processExecution,
+    privilegeChange: exact && privilegeChange,
+    networkTelemetry: exact && ["suricata", "zeek"].includes(action.tool)
+  };
+  const supportedFindings = exact ? [matches + " returned event row(s) matched one or more original incident entities."] : [];
+  if (signals.authFailures) supportedFindings.push("Matching telemetry contains failed authentication activity.");
+  if (signals.authSuccess) supportedFindings.push("Matching telemetry contains successful authentication activity.");
+  if (signals.processExecution) supportedFindings.push("Matching telemetry contains process or script execution indicators.");
+  if (signals.privilegeChange) supportedFindings.push("Matching telemetry contains a privilege or group-change indicator.");
+  if (signals.networkTelemetry) supportedFindings.push("A network telemetry source returned matching incident context.");
   return {
     status: exact ? "consistent" : "partial",
     summary: exact ? matches + " returned event row(s) match the incident host, account or IP context." : "Connector returned events, but exact incident-entity matching was not established.",
-    supportedFindings: exact ? [matches + " returned event row(s) matched one or more original incident entities."] : [],
+    supportedFindings,
     gaps: exact ? ["Source authenticity and the security meaning of each matching event still require analyst validation."] : ["No exact host, account or IP match was found in returned rows."],
     contradictions: [],
-    count
+    count,
+    signals
   };
 }
 
