@@ -58,18 +58,18 @@ export function extractInvestigationContext(prompt, caseContext) {
   const incident = safeObject(parsed.incident);
   const events = asArray(parsed.linkedEvents);
   const firstEvent = safeObject(events[0]);
-  const eventText = events.map(event => {
+  const eventText = [parsed.eventType, parsed.rawEvidence, parsed.normalizedAlert, ...events.map(event => {
     const item = safeObject(event);
     return [item.event_type, item.message, item.normalized_json].filter(Boolean).join(" ");
-  }).join(" ").slice(0, 8000);
-  const combined = [prompt, incident.title, incident.description, eventText].filter(Boolean).join(" ");
+  })].filter(Boolean).join(" ").slice(0, 8000);
+  const combined = [prompt, incident.title, incident.description, parsed.title, parsed.source, eventText].filter(Boolean).join(" ");
   const lowered = normalizeText(combined);
-  const host = stringValue(incident.host) ?? stringValue(firstEvent.host) ?? null;
-  const username = stringValue(incident.username) ?? stringValue(firstEvent.username) ?? null;
-  const sourceIp = normalizeIpAddress(incident.source_ip) ?? normalizeIpAddress(firstEvent.source_ip);
-  const destinationIp = normalizeIpAddress(firstEvent.destination_ip);
-  const eventId = stringValue(firstEvent.event_id);
-  const firstSeen = stringValue(incident.first_seen) ?? stringValue(firstEvent.observed_at);
+  const host = stringValue(incident.host) ?? stringValue(firstEvent.host) ?? stringValue(parsed.host) ?? null;
+  const username = stringValue(incident.username) ?? stringValue(firstEvent.username) ?? stringValue(parsed.username) ?? null;
+  const sourceIp = normalizeIpAddress(incident.source_ip) ?? normalizeIpAddress(firstEvent.source_ip) ?? normalizeIpAddress(parsed.sourceIp) ?? normalizeIpAddress(parsed.source_ip);
+  const destinationIp = normalizeIpAddress(firstEvent.destination_ip) ?? normalizeIpAddress(parsed.destinationIp) ?? normalizeIpAddress(parsed.destination_ip);
+  const eventId = stringValue(firstEvent.event_id) ?? stringValue(parsed.sourceEventId) ?? stringValue(parsed.event_id);
+  const firstSeen = stringValue(incident.first_seen) ?? stringValue(firstEvent.observed_at) ?? stringValue(parsed.eventTime) ?? stringValue(parsed.event_time);
   const lastSeen = stringValue(incident.last_seen) ?? stringValue(firstEvent.observed_at) ?? firstSeen;
   const startTime = firstSeen ? addMinutes(firstSeen, -10) : null;
   const endTime = lastSeen ? addMinutes(lastSeen, 10) : null;
@@ -85,7 +85,7 @@ export function extractInvestigationContext(prompt, caseContext) {
   const privilege = /privilege|administrator|admin.group|group.membership|4672|4728|4732|4756|4720/.test(lowered);
   const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp);
   const malware = /malware|virus|yara|clamav|file.hash|sha256|sha1|md5|ransomware/.test(lowered) || indicators.some(item => item.type === "hash");
-  const source = stringValue(firstEvent.source) ?? stringValue(incident.source);
+  const source = stringValue(firstEvent.source) ?? stringValue(incident.source) ?? stringValue(parsed.source);
   const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp) : null;
   const hypotheses = [];
   if (auth) {
@@ -99,10 +99,10 @@ export function extractInvestigationContext(prompt, caseContext) {
   if (!hypotheses.length) hypotheses.push({ id: "suspicious_activity", label: "The supplied activity represents a security incident", status: "unassessed", confidence: "low" });
   return {
     prompt: String(prompt ?? "").slice(0, 12000),
-    caseId: stringValue(incident.id),
-    caseTitle: stringValue(incident.title),
-    caseDescription: stringValue(incident.description),
-    severity: stringValue(incident.severity) ?? "unknown",
+    caseId: stringValue(incident.id) ?? stringValue(parsed.caseId),
+    caseTitle: stringValue(incident.title) ?? stringValue(parsed.title),
+    caseDescription: stringValue(incident.description) ?? stringValue(parsed.description),
+    severity: stringValue(incident.severity) ?? stringValue(parsed.severity) ?? "unknown",
     host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
     eventTypes, eventText, indicators, queryContains,
     categories: { auth, process, privilege, network, malware },
