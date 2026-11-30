@@ -195,7 +195,7 @@ export function planNextAction(state, tools) {
         username: context.username,
         eventType: null,
         eventId: context.eventId && !context.host && !context.username ? context.eventId : null,
-        contains: context.queryContains ?? context.sourceIp ?? context.destinationIp,
+        contains: ["suricata", "zeek"].includes(id) ? (context.sourceIp ?? context.destinationIp ?? context.queryContains) : (context.queryContains ?? context.sourceIp ?? context.destinationIp),
         sinceMinutes: context.startTime ? null : 60,
         startTime: context.startTime,
         endTime: context.endTime
