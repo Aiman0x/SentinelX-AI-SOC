@@ -208,9 +208,9 @@ Separate report paths:
 - Existing test documentation itself states that live webhook authentication testing remains unverified and UI tests are not written.
 
 ### CI result status
-- The latest GitHub Actions deployment run for current `main` commit `38d10919321324f38f1bf19806f70939c6be5580` is completed with **success** (run ID `43743271668`).
-- The run executed dependency installation, frontend production build and Cloudflare Worker/assets deployment; each job step returned success.
-- This is a genuine successful build/deployment workflow for the current main commit, not a new test suite run.
+- The latest GitHub Actions deployment run for current `main` commit `38d10919321324f38f1bf19806f70939c6be5580` completed with **success** (run ID `43743271668`).
+- Dependency installation, frontend production build and Cloudflare Worker/assets deployment each returned success.
+- This is a genuine successful build/deployment workflow for the current main commit, not a new full test suite run.
 - No local `npm run build` was executed in this environment.
 - The current validation workflow includes the Wazuh poller Python unit tests and syntax checks, but the successful deployment run above is not evidence that those validation-only checks ran on this commit.
 
@@ -231,7 +231,45 @@ Separate report paths:
 - The current main deployment workflow builds the frontend and deploys Worker/assets on main pushes; D1 migrations are documented as separately applied with a scoped Cloudflare connection.
 - Do not deploy the audit branch or apply migrations until a migration plan, resource backup and release validation are ready.
 
-## 9. Recommended engineering decisions
+## 9. Read-only production data-plane verification
+
+The following checks were performed through read-only Cloudflare API/D1 queries. Only aggregate counts and timestamps were retrieved; no event payloads, credentials, case contents or customer identifiers were modified.
+
+| Signal | Observed result |
+|---|---|
+| Organizations / users | 1 organization / 2 users |
+| Security events | 22,986 total |
+| Event volume, last 24 hours | 3,211 |
+| Sources | 22,952 Wazuh / 34 Windows Security |
+| Latest Wazuh event | 2026-11-30 07:06:46 UTC |
+| Latest Windows Security event | 2026-11-14 16:44:24 UTC |
+| Detection processing | 22,986 processed / 0 pending |
+| Incidents | 23 open: 15 high, 8 medium |
+| Evidence | 157 records across all 23 incidents |
+| Cases | 6 total: 1 legacy triaged + 5 new |
+| Agent investigation runs | 7 persisted |
+| Scheduled SOC reports | 17 persisted |
+| Host collectors | 1 active, unpaused Linux collector; last seen 2026-11-30 07:06:47 UTC |
+| Platform admins | 1 |
+
+### Operational interpretation
+- Wazuh telemetry is actively reaching the production D1 store, and the active Linux collector heartbeat is recent.
+- All currently stored events have a non-null detection processing timestamp. This confirms the persisted event rows have passed the processing marker, not that every rule is correct.
+- Windows Security telemetry is stale relative to the Wazuh stream (last received 2026-11-14). Its endpoint/collector path requires a fresh controlled validation.
+- The production event store currently contains Wazuh and Windows Security sources only; no live Sysmon, Suricata or Zeek source rows appeared in the aggregate source query.
+- The 23 incidents are all currently open. Their analyst disposition, false-positive status and whether they should remain open require a controlled review before changing case/incident state.
+- The six case rows and legacy SOC records were not deleted. Their source-schema labels alone do not prove whether they are sample or production records.
+
+### Cloudflare Queue configuration
+- `sentinelx-events` exists with the Worker configured as one producer and one consumer.
+- Consumer settings observed: batch size 50, max retries 5, retry delay 10 seconds, max concurrency 2, dead-letter queue `sentinelx-events-dlq`.
+- The DLQ exists but has no consumer configured. Queue depth and DLQ message count were not retrieved in this audit; do not assume the DLQ is empty.
+
+### D1 migration ledger caveat
+- The live D1 database contains the expected core tables, including `organizations`, `users`, `cases`, `security_events`, `security_incidents`, `incident_events`, `evidence_records`, `monitoring_processed`, `platform_admins` and `bridge_tasks`.
+- A read-only query for a conventional `d1_migrations` table returned `no such table`. This does not prove migrations are missing; it means the applied migration history could not be confirmed through that conventional table name. Reconcile the migration ledger and manual migration record before applying future schema changes.
+
+## 10. Recommended engineering decisions
 
 1. Use `main` as the baseline and selectively port any still-needed work from divergent branches after reviewing diffs.
 2. Keep the core investigation engine code-first and deterministic: state, goals, policy, tool schemas, scoring, correlation, verification and stopping criteria must not depend on an LLM behaving correctly.
@@ -244,7 +282,7 @@ Separate report paths:
 9. Add regression tests before replacing existing detection, ingestion or auth behavior.
 10. Deploy only through a staged, verified release with rollback plan and post-deploy checks.
 
-## 10. Phase 0 checklist
+## 11. Phase 0 checklist
 
 - [x] Confirmed repository identity, default branch and write permission.
 - [x] Retrieved complete recursive repository tree (174 entries, not truncated).
@@ -257,9 +295,11 @@ Separate report paths:
 - [x] Created isolated audit branch from current main.
 - [x] Documented product gaps and implementation priorities.
 - [x] Verified latest mainline build/deployment workflow completed successfully (run 43743271668).
-- [ ] Exercise real but controlled telemetry through collector → Queue → D1 → detection → investigation → report.
-- [ ] Verify production D1 migration state, KV secrets/configuration, queue/DLQ health and collector/poller heartbeat.
+- [x] Verified live aggregate Wazuh event ingestion, event detection processing markers, incident/evidence counts, Linux collector heartbeat and Queue producer/consumer configuration.
+- [ ] Exercise a controlled fresh Windows Security event through collector → Queue → D1 → detection → investigation → report.
+- [ ] Reconcile production D1 migration history, verify KV configuration without exposing secrets, and inspect queue/DLQ depth and failure metrics.
+- [x] Verified one active Linux collector heartbeat and recent Wazuh event persistence; Windows Security source is stale.
 - [ ] Confirm deployed Worker source/version corresponds to an approved release commit.
 - [ ] Complete a tested backup and rollback procedure.
 
-**Phase 0 is a source audit baseline, not a production-ready release gate.** Implementation must begin only after the remaining environment checks are performed in a safe, non-destructive way.
+**Phase 0 is a source audit baseline, not a production-ready release gate.** The mainline build/deployment and Wazuh ingestion path have positive evidence; Windows Security freshness, queue/DLQ metrics, migration history and full end-to-end investigation/report validation remain open.
