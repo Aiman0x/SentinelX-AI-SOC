@@ -219,7 +219,7 @@ export function planNextAction(state, tools) {
         const key = actionKey(id, hostInput);
         if (!state.visited.has(key)) {
           const infoGain = Math.min(100, hostPriority(id, context, state) + (state.evidence.some(item => item.goal === "cross_source_correlation" && item.tool !== id) ? 0 : 10));
-          const riskReduction = /critical|high/i.test(context.severity) ? 85 : 65;
+          const riskReduction = context.riskScore !== null && context.riskScore >= 75 ? 90 : /critical|high/i.test(context.severity) ? 85 : 65;
           const uncertaintyReduction = state.evidence.length === 0 ? 85 : 55;
           const cost = id === "wazuh" ? 7 : 5;
           const utilityBreakdown = { informationGain: infoGain, riskReduction, uncertaintyReduction, cost, health: healthAdjustment(tool) };
