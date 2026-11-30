@@ -17,6 +17,7 @@
 - Processing is capped at three distinct public IP indicators per workspace per minute. Partial provider failures retry after 10 minutes; successful provider results are not treated as proof of malicious activity.
 - Every external lookup is preceded by an automation audit record. If the audit record cannot be written, the provider request is not made.
 - Recent enrichment records are exposed through an authenticated workspace-scoped API and displayed in Settings.
+- On-demand AI investigations for detection incidents now receive matching, unexpired cached enrichment records in their case context. The investigator is instructed to identify the provider/time and not confuse network ownership or country with attacker identity.
 
 ## Data handling and privacy rules
 
