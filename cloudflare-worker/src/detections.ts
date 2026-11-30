@@ -138,7 +138,35 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  }
  return out;
 }
-async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin"){
+type IntelContext={level:string;summary:Array<Record<string,unknown>>};
+async function loadThreatIntelContext(env:Env,e:EventRow):Promise<IntelContext>{
+ const indicatorSet=new Set<string>();
+ for(const value of [e.source_ip,e.destination_ip]){
+  const ip=normalizeIpAddress(value);
+  if(ip&&isPublicIpAddress(ip))indicatorSet.add(ip);
+ }
+ const indicators=Array.from(indicatorSet).slice(0,2);
+ if(!indicators.length)return {level:"none",summary:[]};
+ const intelRows=await env.DB.prepare("SELECT source_record_id,payload_json FROM soc_records WHERE org_id=? AND entity_type='threat_intel_enrichment' AND source_table='indicator_cache' AND source_record_id IN ("+indicators.map(()=>"?").join(",")+")")
+  .bind(e.org_id,...indicators).all<{source_record_id:string;payload_json:string}>();
+ const levels:string[]=[];
+ const summary:Array<Record<string,unknown>>=[];
+ for(const row of intelRows.results){
+  const payload=parse(row.payload_json) as Record<string,unknown>;
+  const expiresAt=typeof payload.expiresAt==="string"?Date.parse(payload.expiresAt):Number.NaN;
+  if(payload.status!=="complete"||!Number.isFinite(expiresAt)||expiresAt<=Date.now())continue;
+  const providers=(payload.providers&&typeof payload.providers==="object"?payload.providers:{}) as Record<string,unknown>;
+  const assessment=(providers.assessment&&typeof providers.assessment==="object"?providers.assessment:{}) as Record<string,unknown>;
+  const level=String(assessment.level||"none");
+  if(level!=="none")levels.push(level);
+  const vt=(providers.virusTotal&&typeof providers.virusTotal==="object"?providers.virusTotal:{}) as Record<string,unknown>;
+  const abuse=(providers.abuseIpDb&&typeof providers.abuseIpDb==="object"?providers.abuseIpDb:{}) as Record<string,unknown>;
+  summary.push({indicator:row.source_record_id,level,enrichedAt:payload.enrichedAt,virusTotalStatus:vt.status,abuseIpDbStatus:abuse.status});
+ }
+ const level=levels.includes("high_risk_signal")?"high_risk_signal":levels.includes("suspicious_signal")?"suspicious_signal":levels.includes("no_strong_negative_signal")?"no_strong_negative_signal":"none";
+ return {level,summary};
+}
+async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin",intelContext?:IntelContext){
  const key=incidentFingerprint(e.org_id,rule.key,e);const incidentId=uuid();const now=e.observed_at;
  await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN excluded.severity='critical' OR (excluded.severity='high' AND security_incidents.severity NOT IN ('critical')) OR (excluded.severity='medium' AND security_incidents.severity IN ('low','info')) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,updated_at=CURRENT_TIMESTAMP")
  .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,rule.key==="SX-AUTH-003"?null:e.host,rule.key==="SX-AUTH-003"?null:e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
@@ -163,32 +191,8 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  const eventCount=Number(totals?.event_count||1);
  const sourceCount=Number(totals?.source_count||1);
  const confidence=Math.min(99,rule.confidence+Math.min(8,Math.max(0,eventCount-1)*2)+(sourceCount>1?5:0));
- const indicatorSet=new Set<string>();
- for(const value of [e.source_ip,e.destination_ip]){
-  const ip=normalizeIpAddress(value);
-  if(ip&&isPublicIpAddress(ip))indicatorSet.add(ip);
- }
- const indicators=Array.from(indicatorSet).slice(0,2);
- let threatIntelLevel="none";
- const threatIntelSummary:Array<Record<string,unknown>>=[];
- if(indicators.length){
-  const intelRows=await env.DB.prepare("SELECT source_record_id,payload_json FROM soc_records WHERE org_id=? AND entity_type='threat_intel_enrichment' AND source_table='indicator_cache' AND source_record_id IN ("+indicators.map(()=>"?").join(",")+")")
-   .bind(e.org_id,...indicators).all<{source_record_id:string;payload_json:string}>();
-  const levels:string[]=[];
-  for(const row of intelRows.results){
-   const payload=parse(row.payload_json) as Record<string,unknown>;
-   const expiresAt=typeof payload.expiresAt==="string"?Date.parse(payload.expiresAt):Number.NaN;
-   if(payload.status!=="complete"||!Number.isFinite(expiresAt)||expiresAt<=Date.now())continue;
-   const providers=(payload.providers&&typeof payload.providers==="object"?payload.providers:{}) as Record<string,unknown>;
-   const assessment=(providers.assessment&&typeof providers.assessment==="object"?providers.assessment:{}) as Record<string,unknown>;
-   const level=String(assessment.level||"none");
-   if(level!=="none")levels.push(level);
-   const vt=(providers.virusTotal&&typeof providers.virusTotal==="object"?providers.virusTotal:{}) as Record<string,unknown>;
-   const abuse=(providers.abuseIpDb&&typeof providers.abuseIpDb==="object"?providers.abuseIpDb:{}) as Record<string,unknown>;
-   threatIntelSummary.push({indicator:row.source_record_id,level,enrichedAt:payload.enrichedAt,virusTotalStatus:vt.status,abuseIpDbStatus:abuse.status});
-  }
-  threatIntelLevel=levels.includes("high_risk_signal")?"high_risk_signal":levels.includes("suspicious_signal")?"suspicious_signal":levels.includes("no_strong_negative_signal")?"no_strong_negative_signal":"none";
- }
+ const threatIntelLevel=intelContext?.level??"none";
+ const threatIntelSummary=intelContext?.summary??[];
  const risk=calculateIncidentRisk({severity:rule.severity,confidence,eventCount,sourceCount,threatIntelLevel});
  const detection=JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType,riskScore:risk.score,riskLabel:risk.label,riskModelVersion:risk.modelVersion,riskIsProbability:false,riskFactors:risk.factors,threatIntel:threatIntelSummary});
  await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),detection_json=?,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?")
@@ -196,11 +200,11 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
 }
 export async function evaluateSecurityEvent(env:Env,eventId:string):Promise<void>{
  const e=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE id=?").bind(eventId).first<EventRow>();if(!e)return;
- const rules=await builtinMatches(env.DB,e);for(const r of rules)await addFinding(env,e,r);
+ const intelContext=await loadThreatIntelContext(env,e);const rules=await builtinMatches(env.DB,e);for(const r of rules)await addFinding(env,e,r,"builtin",intelContext);
  const custom=await env.DB.prepare("SELECT rule_key,title,description,severity,confidence,rule_type,sigma_yaml,definition_json,mitre_json FROM detection_rules WHERE org_id=? AND enabled=1").bind(e.org_id).all<Rule>();
  const flat={...parse(e.normalized_json),source:e.source,event_type:e.event_type,host:e.host,source_ip:e.source_ip,destination_ip:e.destination_ip,username:e.username,message:e.message,severity:e.severity};
  for(const r of custom.results){let matched=false;if(r.rule_type==="sigma"&&r.sigma_yaml)matched=sigmaSelection(r.sigma_yaml,flat);else{const def=parse(r.definition_json) as Record<string,unknown>;matched=Object.entries(def).every(([k,v])=>matchValue((flat as Record<string,unknown>)[k],v));}
-  if(matched){const mitre=parse(r.mitre_json);await addFinding(env,e,{key:r.rule_key,title:r.title,description:r.description||"Custom detection rule matched.",severity:r.severity,confidence:r.confidence,mitre:Array.isArray(mitre)?mitre:[]},r.rule_type);}
+  if(matched){const mitre=parse(r.mitre_json);await addFinding(env,e,{key:r.rule_key,title:r.title,description:r.description||"Custom detection rule matched.",severity:r.severity,confidence:r.confidence,mitre:Array.isArray(mitre)?mitre:[]},r.rule_type,intelContext);}
  }
 }
 export async function handleDetectionRoute(req:Request,env:Env,path:string):Promise<Response|null>{
