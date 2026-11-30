@@ -287,6 +287,15 @@ export async function runScheduledThreatIntelEnrichment(env: ThreatIntelEnv): Pr
     try { config = await loadConfig(env, orgId); } catch { continue; }
     if (!config?.allowExternalLookups || (!config.virusTotalApiKey && !config.abuseIpDbApiKey)) continue;
 
+    let dailyLookups = 0;
+    try {
+      const usage = await env.DB.prepare("SELECT COUNT(*) AS total FROM audit_logs WHERE org_id=? AND actor_type='Automation' AND event_type='threat_intel_lookup' AND occurred_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')")
+        .bind(orgId).first<{ total: number }>();
+      dailyLookups = Number(usage?.total ?? 0);
+    } catch { continue; }
+    if (dailyLookups >= 400) continue;
+    const dailyRemaining = 400 - dailyLookups;
+
     let events: EventRow[];
     try {
       const result = await env.DB.prepare(
@@ -323,8 +332,9 @@ export async function runScheduledThreatIntelEnrichment(env: ThreatIntelEnv): Pr
     }
 
     let processed = 0;
+    const perRunLimit = Math.min(3, dailyRemaining);
     for (const [ip, context] of indicators) {
-      if (processed >= 3) break;
+      if (processed >= perRunLimit) break;
       const now = nowIso();
       const leaseUntil = plusMinutes(5);
       const claimId = crypto.randomUUID();
