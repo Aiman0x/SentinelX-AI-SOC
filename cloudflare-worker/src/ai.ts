@@ -525,7 +525,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
       const buildRunPayload = (status: string, conclusion = "", assessment?: Record<string, unknown>) => ({
         runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
         status, engineMode, provider: selectedProvider, model: selectedModel, llmExplanationUsed,
-        plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion,
+        plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion, llmExplanation,
         toolCalls: toolAttempts, maxSteps, maxDurationMs, retries: retryCount, stopReason: state.stopReason,
         ...(assessment ? { evidenceAssessment: assessment } : {}),
         accessMode: "read_only", generatedAt: new Date().toISOString(),
@@ -602,6 +602,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
 
       if (!state.stopReason) state.stopReason = shouldStop(state, { maxSteps, maxDurationMs }) || (toolAttempts >= maxSteps ? "max_tool_attempts_reached" : "no_remaining_actions");
       let conclusion = deterministicConclusion(state);
+      let llmExplanation = "";
       if (config) {
         const finalInput = fitPrompt(maskSensitive(JSON.stringify({
           task: safeTask, caseContext: context, hypotheses: state.hypotheses,
@@ -615,7 +616,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           const final = await runFailover(config, finalInput.text, finalSystem, 2800);
           selectedProvider = final.provider; selectedModel = final.model;
           attemptedFallbacks += final.attempts.length;
-          if (final.answer.trim()) { conclusion = final.answer; llmExplanationUsed = true; }
+          if (final.answer.trim()) { llmExplanation = final.answer; llmExplanationUsed = true; }
         } catch (error) {
           llmExplanationIssue = error instanceof Error ? maskSensitive(error.message).slice(0, 220) : "Optional LLM explanation failed; deterministic conclusion retained.";
         }
@@ -638,7 +639,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         }), runAuditId, actor.organization_id).run();
       return json({
         runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
-        engineMode, plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion,
+        engineMode, plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion, llmExplanation,
         provider: selectedProvider, model: selectedModel, llmExplanationUsed,
         toolCalls: toolAttempts, maxSteps, retries: retryCount, stopReason: state.stopReason,
         evidenceAssessment, accessMode: "read_only", attemptedFallbacks, persisted: persistedStatus === "completed", ...(persistenceIssue ? { persistenceIssue } : {}),
