@@ -89,7 +89,13 @@ export function extractInvestigationContext(prompt, caseContext) {
   const privilege = /privilege|administrator|admin.group|group.membership|4672|4728|4732|4756|4720/.test(lowered);
   const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp);
   const malware = /malware|virus|yara|clamav|file.hash|sha256|sha1|md5|ransomware/.test(lowered) || indicators.some(item => item.type === "hash");
-  const source = stringValue(firstEvent.source) ?? stringValue(incident.source) ?? stringValue(parsed.source);
+  const sourceRaw = stringValue(firstEvent.source) ?? stringValue(incident.source) ?? stringValue(parsed.source);
+  const sourceText = normalizeText(sourceRaw);
+  const source = sourceText.includes("windows") ? "windows_security"
+    : sourceText.includes("wazuh") ? "wazuh"
+    : sourceText.includes("sysmon") ? "sysmon"
+    : sourceText.includes("suricata") ? "suricata"
+    : sourceText.includes("zeek") ? "zeek" : sourceRaw;
   const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp) : null;
   const hypotheses = [];
   if (auth) {
