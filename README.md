@@ -179,3 +179,12 @@ Newly persisted queue events are evaluated before queue acknowledgement. A per-e
 Built-in detections cover repeated authentication failures, failed-logon-then-success sequences, suspicious script interpreters, persistence-related activity, remote service activity and periodic outbound patterns. Sigma support intentionally implements a safe, documented subset: field equality, lists, `|contains`, `|startswith`, `|endswith`, and common `and`/`or`/ `1 of`/`all of` selection conditions. It is not a complete SigmaHQ backend pipeline; unsupported modifiers and correlation rules must not be treated as supported.
 
 Severity is rule-driven and escalates when a stronger matching rule is observed. Confidence is an explainable rule score (1–100), not a probability that compromise is confirmed. Findings remain analyst-review candidates.
+
+## Phase roadmap and operator documentation
+
+- Phase architecture notes: `docs/architecture/PHASE-0-AUDIT.md` through `PHASE-11-PRODUCTION-HARDENING.md`.
+- Phase 12 testing/evaluation: `docs/testing/PHASE-12-SOC-TESTING-EVALUATION.md`.
+- Production deployment and migration steps: `docs/DEPLOYMENT_RUNBOOK.md`.
+- Customer setup and analyst workflow: `docs/CUSTOMER_ONBOARDING.md`.
+- Commercial launch gates and known limitations: `docs/LAUNCH_READINESS.md`.
+
