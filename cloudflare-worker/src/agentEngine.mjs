@@ -672,6 +672,7 @@ export function deterministicConclusion(state) {
     for (const event of state.timeline.slice(0, 15)) {
       const parts = [
         event.time || "time unavailable",
+        event.verified === true ? "matched telemetry" : "original case event; uncorroborated",
         event.source || "source unknown",
         event.eventType || "event",
         event.host ? "host " + event.host : "",
