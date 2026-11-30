@@ -440,7 +440,20 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
               if (payload.status !== "complete" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return [];
               const providers = payload.providers && typeof payload.providers === "object" ? payload.providers as Record<string, unknown> : {};
               const assessment = providers.assessment && typeof providers.assessment === "object" ? providers.assessment : {};
-              return [{ indicator: payload.indicator, status: payload.status, expiresAt: payload.expiresAt, enrichedAt: payload.enrichedAt, providers: { assessment } }];
+              const vt = providers.virusTotal && typeof providers.virusTotal === "object" ? providers.virusTotal as Record<string, unknown> : {};
+              const abuse = providers.abuseIpDb && typeof providers.abuseIpDb === "object" ? providers.abuseIpDb as Record<string, unknown> : {};
+              const virusTotal = {
+                status: vt.status, country: vt.country, asn: vt.asn, networkOwner: vt.networkOwner,
+                network: vt.network, reputation: vt.reputation, analysisStats: vt.analysisStats,
+                lastAnalysisAt: vt.lastAnalysisAt
+              };
+              const abuseIpDb = {
+                status: abuse.status, country: abuse.country, networkOwner: abuse.networkOwner,
+                domain: abuse.domain, usageType: abuse.usageType, abuseConfidenceScore: abuse.abuseConfidenceScore,
+                totalReports: abuse.totalReports, distinctReporters: abuse.distinctReporters,
+                lastReportedAt: abuse.lastReportedAt
+              };
+              return [{ indicator: payload.indicator, status: payload.status, expiresAt: payload.expiresAt, enrichedAt: payload.enrichedAt, providers: { assessment, virusTotal, abuseIpDb } }];
             } catch { return []; }
           });
           const boundedIncident = {
