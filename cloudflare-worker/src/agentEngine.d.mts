@@ -8,13 +8,13 @@ export type InvestigationContext = {
 };
 export type InvestigationState = {
   context: InvestigationContext; startedAt: number; visited: Set<string>;
-  evidence: Array<{ tool: string; goal: string; rationale: string; utility: number; review: any }>;
+  evidence: Array<{ tool: string; goal: string; rationale: string; utility: number; utilityBreakdown: Record<string, number>; review: any }>;
   decisionLog: Array<Record<string, unknown>>; hypotheses: Array<{ id: string; label: string; status: string; confidence: string; evidence: string[] }>;
   flags: Record<string, boolean>; stopReason: string | null;
 };
 export function extractInvestigationContext(prompt: string, caseContext: string | Record<string, unknown> | null): InvestigationContext;
 export function createInvestigationState(context: InvestigationContext, startedAt?: number): InvestigationState;
-export function planNextAction(state: InvestigationState, tools: AgentTool[]): { tool: string; input: Record<string, unknown>; rationale: string; goal: string; utility: number; actionKey: string } | null;
+export function planNextAction(state: InvestigationState, tools: AgentTool[]): { tool: string; input: Record<string, unknown>; rationale: string; goal: string; utility: number; utilityBreakdown: Record<string, number>; actionKey: string } | null;
 export function reviewToolResult(action: any, result: unknown, error: string | null, context: InvestigationContext): any;
 export function applyEvidenceToState(state: InvestigationState, action: any, review: any): any;
 export function shouldStop(state: InvestigationState, limits?: { maxSteps?: number; maxDurationMs?: number }): string | null;
