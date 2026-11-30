@@ -395,6 +395,14 @@ export function deterministicConclusion(state) {
   ];
   for (const item of supported) lines.push("- Supported by retrieved signals (not confirmed): " + item.label + (item.evidence.length ? " [" + item.evidence.join(", ") + "]" : ""));
   for (const item of pending) lines.push("- Not established: " + item.label + ".");
+  if (context.cachedThreatIntel.length) {
+    lines.push("", "Previously consented workspace threat intelligence:");
+    for (const item of context.cachedThreatIntel.slice(0, 5)) {
+      const payload = safeObject(item);
+      const assessment = safeObject(safeObject(payload.providers).assessment);
+      lines.push("- " + String(payload.indicator ?? "indicator") + ": " + String(assessment.level ?? "provider data available") + " (cached; reputation signal only).");
+    }
+  }
   lines.push("", "Evidence gaps:");
   const gaps = [...new Set(state.evidence.flatMap(item => item.review.gaps ?? []))].slice(0, 8);
   if (!gaps.length) gaps.push("No connected read-only source returned corroborating evidence.");
