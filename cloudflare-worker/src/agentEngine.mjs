@@ -305,7 +305,7 @@ export function reviewToolResult(action, result, error, context) {
     const userValue = item.username ?? item.user ?? item.account;
     const hostMatch = context.host && normalizeText(hostValue) === normalizeText(context.host);
     const userMatch = context.username && normalizeText(userValue) === normalizeText(context.username);
-    const rowIps = [item.source_ip, item.destination_ip, item.sourceIp, item.destinationIp, item.src_ip, item.dst_ip].map(normalizeIpAddress).filter(Boolean);
+    const rowIps = [item.source_ip, item.destination_ip, item.sourceIp, item.destinationIp, item.src_ip, item.dst_ip, item.ip].map(normalizeIpAddress).filter(Boolean);
     const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowIps.includes(ip));
     if (hostMatch || userMatch || ipMatch) {
       entityMatches++;
@@ -320,7 +320,7 @@ export function reviewToolResult(action, result, error, context) {
         continue;
       }
       matches++;
-      const eventText = normalizeText([item.event_type, item.eventType, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.command_line, item.commandLine].filter(Boolean).join(" "));
+      const eventText = normalizeText([item.event_type, item.eventType, item.type, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.process, item.command_line, item.commandLine].filter(Boolean).join(" "));
       if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
       if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
       if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
