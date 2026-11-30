@@ -412,7 +412,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
             normalizedAlert: compact(payload["Normalized Alert"] ?? payload.event_data, 1800)
           });
         } else {
-          const incident = await env.DB.prepare("SELECT id,title,description,severity,status,confidence,first_seen,last_seen,event_count,host,username,source_ip,incident_key FROM security_incidents WHERE org_id=? AND id=?")
+          const incident = await env.DB.prepare("SELECT id,title,description,severity,status,confidence,first_seen,last_seen,event_count,host,username,source_ip,incident_key,detection_json FROM security_incidents WHERE org_id=? AND id=?")
             .bind(actor.organization_id, caseId).first<Record<string, unknown>>();
           if (!incident) return json({ error: "Case or detection incident was not found in this workspace." }, 404);
           const [events, evidenceRows] = await Promise.all([
@@ -456,12 +456,15 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
               return [{ indicator: payload.indicator, status: payload.status, expiresAt: payload.expiresAt, enrichedAt: payload.enrichedAt, providers: { assessment, virusTotal, abuseIpDb } }];
             } catch { return []; }
           });
+          let detection: Record<string, unknown> = {};
+          try { detection = JSON.parse(String(incident.detection_json || "{}")) as Record<string, unknown>; } catch { /* legacy incidents may not have structured detection data */ }
           const boundedIncident = {
             id: incident.id, title: String(incident.title ?? "").slice(0, 200),
             description: String(incident.description ?? "").slice(0, 500), severity: incident.severity,
             status: incident.status, confidence: incident.confidence, first_seen: incident.first_seen,
             last_seen: incident.last_seen, event_count: incident.event_count, host: incident.host,
-            username: incident.username, source_ip: incident.source_ip, incident_key: incident.incident_key
+            username: incident.username, source_ip: incident.source_ip, incident_key: incident.incident_key,
+            risk_score: detection.riskScore ?? null, risk_label: detection.riskLabel ?? null, rule_key: detection.ruleKey ?? null
           };
           const boundedEvents = (events.results as Array<Record<string, unknown>>).slice(0, 10).map(event => ({
             event_id: event.event_id, source: event.source, event_type: event.event_type, severity: event.severity,
