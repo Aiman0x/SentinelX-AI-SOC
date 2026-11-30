@@ -297,13 +297,14 @@ export async function runScheduledThreatIntelEnrichment(env: ThreatIntelEnv): Pr
       events = result.results;
     } catch { continue; }
 
-    const indicators = new Map<string, { eventIds: string[]; hosts: string[]; fields: string[]; firstObservedAt: string; lastObservedAt: string }>();
+    const indicators = new Map<string, { eventCount: number; eventIds: string[]; hosts: string[]; fields: string[]; firstObservedAt: string; lastObservedAt: string }>();
     for (const event of events) {
       for (const [field, raw] of [["source_ip", event.source_ip], ["destination_ip", event.destination_ip]] as Array<[string, string | null]>) {
         const ip = normalizeIpAddress(raw);
         if (!ip || !isPublicIpAddress(ip)) continue;
         const existing = indicators.get(ip);
         if (existing) {
+          existing.eventCount++;
           if (existing.eventIds.length < 20 && !existing.eventIds.includes(event.event_id)) existing.eventIds.push(event.event_id);
           if (event.host && existing.hosts.length < 10 && !existing.hosts.includes(event.host)) existing.hosts.push(event.host);
           if (!existing.fields.includes(field)) existing.fields.push(field);
@@ -311,7 +312,7 @@ export async function runScheduledThreatIntelEnrichment(env: ThreatIntelEnv): Pr
           if (event.observed_at > existing.lastObservedAt) existing.lastObservedAt = event.observed_at;
         } else {
           indicators.set(ip, {
-            eventIds: [event.event_id], hosts: event.host ? [event.host] : [], fields: [field],
+            eventCount: 1, eventIds: [event.event_id], hosts: event.host ? [event.host] : [], fields: [field],
             firstObservedAt: event.observed_at, lastObservedAt: event.observed_at
           });
         }
@@ -320,7 +321,7 @@ export async function runScheduledThreatIntelEnrichment(env: ThreatIntelEnv): Pr
 
     let processed = 0;
     for (const [ip, context] of indicators) {
-      if (processed >= 10) break;
+      if (processed >= 3) break;
       const now = nowIso();
       const leaseUntil = plusMinutes(5);
       const claimId = crypto.randomUUID();
@@ -363,7 +364,7 @@ export async function runScheduledThreatIntelEnrichment(env: ThreatIntelEnv): Pr
         indicator: ip, type: "ip", classification: "public",
         status: successes > 0 ? "complete" : "failed",
         context: {
-          eventCount: context.eventIds.length, eventIds: context.eventIds,
+          eventCount: context.eventCount, eventIds: context.eventIds,
           hosts: context.hosts, fields: context.fields,
           firstObservedAt: context.firstObservedAt, lastObservedAt: context.lastObservedAt
         },
