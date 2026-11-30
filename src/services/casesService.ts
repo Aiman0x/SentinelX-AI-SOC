@@ -25,6 +25,8 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
   const ruleKey = typeof row.incident_key === 'string' ? row.incident_key.split('|')[1] || row.incident_key : 'detection';
   const firstSeen = String(row.first_seen ?? nowIso());
   const lastSeen = String(row.last_seen ?? firstSeen);
+  const riskScore = Number.isFinite(Number(row.risk_score)) ? Number(row.risk_score) : null;
+  const riskLabel = typeof row.risk_label === "string" ? row.risk_label : "";
   return {
     id: String(row.id ?? 'incident-unknown'),
     title: String(row.title ?? 'Security detection incident'),
@@ -32,7 +34,8 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
     assets: host ? [host] : [],
     createdAt: firstSeen, updatedAt: lastSeen,
     overview: String(row.description ?? 'A detection rule matched incoming security telemetry.')
-      + ` Confidence: ${Number(row.confidence ?? 0)}%. Events: ${eventCount}. Source IP: ${sourceIp || 'not recorded'}.`,
+      + ` Confidence: ${Number(row.confidence ?? 0)}%. Events: ${eventCount}. Source IP: ${sourceIp || 'not recorded'}.`
+      + (riskScore !== null ? ` Risk score: ${riskScore}/100 (${riskLabel || 'heuristic'}; not a probability).` : ""),
     notes: [],
     evidence: evidenceCount ? [`${evidenceCount} evidence snapshot(s) stored with SHA-256 integrity hashes.`] : [],
     alertIds: eventIds,
@@ -40,7 +43,7 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
       id: String(row.id ?? 'incident') + '-detection',
       time: firstSeen,
       title: 'Detection rule matched',
-      detail: `${ruleKey} · ${eventCount} linked event(s) · last seen ${lastSeen}`,
+      detail: `${ruleKey} · ${eventCount} linked event(s)${riskScore !== null ? ` · risk ${riskScore}/100` : ""} · last seen ${lastSeen}`,
       kind: 'detection',
     }],
     recommended: [
