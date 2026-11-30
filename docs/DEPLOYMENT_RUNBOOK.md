@@ -24,14 +24,12 @@ Do not paste secrets into Git, PR comments, logs, screenshots or customer docume
 ## D1 migration procedure
 
 1. Confirm the target account and database name/ID in the Cloudflare dashboard.
-2. Check the current schema before applying any SQL. Do not assume a migration has run because a Worker deployment succeeded.
-3. Apply pending additive SQL migrations in numeric order:
-   - `cloudflare-worker/migrations/0008_durable_event_orchestration.sql`
-   - `cloudflare-worker/migrations/0009_analyst_feedback.sql`
-4. If applying through the Cloudflare D1 console, run each statement from the selected migration file and verify each result before continuing. If using Wrangler, target the remote database explicitly and review the command output.
+2. Check the current schema and the `d1_migrations` ledger before applying any SQL. Do not assume a migration has run because a Worker deployment succeeded.
+3. **Current connected production database:** the schema for all 11 migration files in `cloudflare-worker/migrations/` was verified, and the matching migration filenames have been recorded in `d1_migrations`. This includes `0008_durable_event_orchestration.sql` and `0009_analyst_feedback.sql`; they must not be replayed.
+4. For future releases, apply only pending migrations to the explicitly selected remote database using `npx wrangler d1 migrations apply sentinelx-auth-users --remote --config cloudflare-worker/wrangler.toml`. Review the target database ID and command output before proceeding.
 5. Verify Phase 6 columns using `PRAGMA table_info(security_events)`; confirm `detection_status`, `detection_attempts`, `detection_started_at`, and `detection_last_error`.
 6. Verify Phase 7 table and indexes using `sqlite_master`; confirm `incident_feedback` and its indexes.
-7. Never re-run an `ALTER TABLE ADD COLUMN` statement if that column already exists. The statements are additive but are not all idempotent.
+7. Never re-run an `ALTER TABLE ADD COLUMN` statement manually if that column already exists. Keep schema and migration ledger synchronized.
 8. Keep a record of migration IDs and application time in the deployment change log.
 
 ## Deployment verification

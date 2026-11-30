@@ -96,7 +96,7 @@ For the existing Windows PowerShell collector, add the organization token to the
 - `deploy-worker.yml` builds the frontend and deploys the Worker + static assets on code pushes to `main`.
 - **The deploy workflow does not apply D1 migrations.** Apply pending SQL migrations to the configured D1 database separately, in order, after verifying the target database and current schema. Do not assume a Worker deployment also migrates the database.
 - Before a release is considered live, verify the deployed Worker version, API health, static UI, D1 schema, collector heartbeat, a real queued event and the report/feedback routes. See `docs/DEPLOYMENT_RUNBOOK.md`.
-- The connected production database already contains the base multi-tenant SOC schema and live records. New additive migrations `0008_durable_event_orchestration.sql` and `0009_analyst_feedback.sql` are maintained in `cloudflare-worker/migrations/`; apply them before using the corresponding Phase 6/7 endpoints.
+- The connected production database has the complete schema for every migration currently in `cloudflare-worker/migrations/`. Its `d1_migrations` ledger has been reconciled with all 11 migration files (including 0008 and 0009), so the migration runner will not replay already-applied DDL. Future migrations must be added as new numbered files and applied to the intended remote D1 database before deploying code that depends on them.
 
 
 ## Connect your tools — connector framework
