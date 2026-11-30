@@ -48,3 +48,14 @@ test("calculates investigation duration and rejects reversed or invalid timestam
   assert.equal(evaluateInvestigationLatency("2026-11-30T10:02:00Z","2026-11-30T10:01:00Z").valid,false);
   assert.equal(evaluateInvestigationLatency("invalid","now").durationMs,null);
 });
+
+import { readFileSync } from "node:fs";
+
+test("ships the documented offline scenario matrix without tenant database seeding", () => {
+  const suite = JSON.parse(readFileSync(new URL("../test-fixtures/soc-evaluation-scenarios.json", import.meta.url), "utf8"));
+  assert.equal(suite.suiteVersion, "1.0");
+  assert.match(suite.note, /not inserted into any tenant database/i);
+  assert.equal(suite.scenarios.length, 8);
+  assert.equal(new Set(suite.scenarios.map(item => item.scenarioId)).size, 8);
+  assert.ok(suite.scenarios.every(item => Array.isArray(item.expectedEvidence) && item.expectedEvidence.length > 0));
+});
