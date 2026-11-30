@@ -10,14 +10,15 @@ The agent accepts a case ID or an analyst prompt describing a host, account, sou
 ## Evidence and timeline
 
 - Every exact, time-window-matched telemetry row is reduced to a bounded event summary: time, source, event type/ID, host, account, IPs, process, finding and event categories.
-- Duplicate events are removed using source + event ID, or a composite event key.
+- Original case-linked events are shown as uncorroborated context until an independent read-only connector matches them.
+- Duplicate events are removed using source + event ID, or a composite event key; a later connector match upgrades the original event to corroborated.
 - Timeline is ordered by event time where timestamps exist; events without reliable time are kept but not used to claim chronology.
 - The timeline is capped at 100 entries per run and individual connector evidence at 50 matched rows.
 - Authentication, process execution, privilege changes, malware findings and network telemetry are represented as explicit event categories.
 
 ## Attack-chain and root-cause reasoning
 
-The deterministic engine derives a cautious progression from observed event categories. It only supports an account-compromise sequence when failed authentication is followed by a successful authentication for the same account, on the same host when both host values are available, with valid timestamps.
+The deterministic engine derives a cautious progression from independently matched event categories; original alert rows alone do not support a root-cause conclusion. It only supports an account-compromise sequence when failed authentication is followed by a successful authentication for the same account, on the same host when both host values are available, with valid timestamps.
 
 Root-cause statements are qualitative hypotheses, not proof. Confidence increases only when independent consistent telemetry sources corroborate the sequence. Missing timestamps, source authenticity, unknown parent processes and absent telemetry remain explicit caveats.
 
