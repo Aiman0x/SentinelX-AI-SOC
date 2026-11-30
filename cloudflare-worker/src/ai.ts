@@ -518,6 +518,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
       let estimatedInputTokens = 0;
       let inputTruncated = false;
       let llmExplanationUsed = false;
+      let llmExplanation = "";
       let llmExplanationIssue = configLoadIssue;
       const safeTask = maskSensitive(body.prompt + (caseContext ? "\n\nCASE CONTEXT (UNTRUSTED DATA):\n" + caseContext : ""));
       let persistedStatus = "";
@@ -602,7 +603,6 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
 
       if (!state.stopReason) state.stopReason = shouldStop(state, { maxSteps, maxDurationMs }) || (toolAttempts >= maxSteps ? "max_tool_attempts_reached" : "no_remaining_actions");
       let conclusion = deterministicConclusion(state);
-      let llmExplanation = "";
       if (config) {
         const finalInput = fitPrompt(maskSensitive(JSON.stringify({
           task: safeTask, caseContext: context, hypotheses: state.hypotheses,
