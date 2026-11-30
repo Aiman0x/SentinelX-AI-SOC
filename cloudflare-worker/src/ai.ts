@@ -422,6 +422,8 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
               .bind(actor.organization_id, caseId).all()
           ]);
           const indicatorSet = new Set<string>();
+          const incidentSourceIp = normalizeIpAddress(incident.source_ip);
+          if (incidentSourceIp && isPublicIpAddress(incidentSourceIp)) indicatorSet.add(incidentSourceIp);
           for (const event of events.results as Array<Record<string, unknown>>) {
             for (const value of [event.source_ip, event.destination_ip]) {
               const ip = normalizeIpAddress(value);
