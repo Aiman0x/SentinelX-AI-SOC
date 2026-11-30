@@ -17,9 +17,10 @@ function extractIpTokens(text) {
   return [...new Set(candidates.map(normalizeIpAddress).filter(Boolean))];
 }
 function extractIndicators(prompt, eventText) {
-  const source = String(prompt ?? "") + " " + String(eventText ?? "");
+  const source = String(prompt ?? "");
+  const eventSource = String(eventText ?? "");
   const indicators = [];
-  for (const ip of extractIpTokens(source)) {
+  for (const ip of extractIpTokens(source + " " + eventSource)) {
     indicators.push({ type: "ip", value: ip, isPublic: isPublicIpAddress(ip) });
   }
   const urls = source.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
