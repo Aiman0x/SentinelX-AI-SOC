@@ -38,6 +38,8 @@ export function ThreatIntelSettings() {
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [virusTotalApiKey, setVirusTotalApiKey] = useState("");
   const [abuseIpDbApiKey, setAbuseIpDbApiKey] = useState("");
+  const [clearVirusTotal, setClearVirusTotal] = useState(false);
+  const [clearAbuseIpDb, setClearAbuseIpDb] = useState(false);
   const [allowExternalLookups, setAllowExternalLookups] = useState(false);
   const [enrichments, setEnrichments] = useState<Enrichment[]>([]);
   const [busy, setBusy] = useState(false);
@@ -67,10 +69,13 @@ export function ThreatIntelSettings() {
       const result = await apiPost<ConfigResponse & { saved: boolean }>("/api/threat-intel/config", {
         virusTotalApiKey,
         abuseIpDbApiKey,
-        allowExternalLookups
+        allowExternalLookups,
+        clearVirusTotal,
+        clearAbuseIpDb
       });
       setConfig(result);
       setVirusTotalApiKey(""); setAbuseIpDbApiKey("");
+      setClearVirusTotal(false); setClearAbuseIpDb(false);
       setMessage("Workspace threat-intelligence settings were encrypted and saved.");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save threat-intelligence settings."); }
     finally { setBusy(false); }
