@@ -32,7 +32,7 @@ type TestResponse = {
 };
 
 const providerStatus = (provider?: Provider) => provider?.status ?? "not_checked";
-const statusText = (value: string) => value.replaceAll("_", " ");
+const statusText = (value: string) => value.replace(/_/g, " ");
 
 export function ThreatIntelSettings() {
   const [config, setConfig] = useState<ConfigResponse | null>(null);
