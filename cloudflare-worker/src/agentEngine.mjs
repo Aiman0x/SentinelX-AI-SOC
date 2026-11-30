@@ -404,7 +404,7 @@ export function reviewToolResult(action, result, error, context) {
 
 export function applyEvidenceToState(state, action, review) {
   state.visited.add(action.actionKey);
-  state.evidence.push({ tool: action.tool, goal: action.goal, rationale: action.rationale, utility: action.utility, utilityBreakdown: action.utilityBreakdown, review });
+  state.evidence.push({ tool: action.tool, goal: action.goal, indicator: action.input?.indicator ?? null, rationale: action.rationale, utility: action.utility, utilityBreakdown: action.utilityBreakdown, review });
   const latest = state.evidence[state.evidence.length - 1];
   const toolId = action.tool;
   if (toolId === "virustotal" || toolId === "abuseipdb" || toolId === "urlscan") {
@@ -465,13 +465,41 @@ export function deterministicConclusion(state) {
   ];
   for (const item of supported) lines.push("- Supported by retrieved signals (not confirmed): " + item.label + (item.evidence.length ? " [" + item.evidence.join(", ") + "]" : ""));
   for (const item of pending) lines.push("- Not established: " + item.label + ".");
+  const providerEvidence = state.evidence.filter(item => item.review?.metadata);
+  if (providerEvidence.length) {
+    lines.push("", "External indicator intelligence (reputation signal, not proof):");
+    for (const item of providerEvidence.slice(0, 6)) {
+      const metadata = safeObject(item.review.metadata);
+      const details = [
+        metadata.country ? "country " + metadata.country + " (registration/geolocation estimate)" : "",
+        metadata.networkOwner ? "network owner/ISP " + metadata.networkOwner : "",
+        metadata.asn !== null && metadata.asn !== undefined ? "AS" + metadata.asn : "",
+        metadata.abuseConfidenceScore !== null && metadata.abuseConfidenceScore !== undefined ? "AbuseIPDB " + metadata.abuseConfidenceScore + "/100" : "",
+        metadata.maliciousCount || metadata.suspiciousCount ? "VirusTotal " + metadata.maliciousCount + " malicious / " + metadata.suspiciousCount + " suspicious detections" : "",
+        metadata.urlscanResultCount ? "URLScan " + metadata.urlscanResultCount + " result(s)" : ""
+      ].filter(Boolean);
+      lines.push("- " + String(item.indicator ?? "indicator") + ": " + (details.join("; ") || "provider metadata returned") + ".");
+    }
+    lines.push("- Provider country is not the precise physical location of the operator; provider ownership does not identify the attacker.");
+  }
   if (context.cachedThreatIntel.length) {
     lines.push("", "Previously consented workspace threat intelligence:");
     for (const item of context.cachedThreatIntel.slice(0, 5)) {
       const payload = safeObject(item);
-      const assessment = safeObject(safeObject(payload.providers).assessment);
-      lines.push("- " + String(payload.indicator ?? "indicator") + ": " + String(assessment.level ?? "provider data available") + " (cached; reputation signal only).");
+      const providers = safeObject(payload.providers);
+      const assessment = safeObject(providers.assessment);
+      const vt = safeObject(providers.virusTotal);
+      const abuse = safeObject(providers.abuseIpDb);
+      const detail = [
+        vt.country || abuse.country ? "country " + (vt.country || abuse.country) + " (estimate)" : "",
+        vt.networkOwner || abuse.networkOwner ? "network owner " + (vt.networkOwner || abuse.networkOwner) : "",
+        vt.asn ? "AS" + vt.asn : "",
+        abuse.abuseConfidenceScore !== null && abuse.abuseConfidenceScore !== undefined ? "AbuseIPDB " + abuse.abuseConfidenceScore + "/100" : "",
+        vt.analysisStats && typeof vt.analysisStats === "object" ? "VirusTotal malicious " + (vt.analysisStats as Record<string, unknown>).malicious + ", suspicious " + (vt.analysisStats as Record<string, unknown>).suspicious : ""
+      ].filter(Boolean);
+      lines.push("- " + String(payload.indicator ?? "indicator") + ": " + String(assessment.level ?? "provider data available") + (detail.length ? "; " + detail.join("; ") : "") + " (cached; reputation signal only).");
     }
+    lines.push("- Provider country is not a precise attacker location; network owner does not establish attacker identity.");
   }
   lines.push("", "Evidence gaps:");
   const gaps = [...new Set(state.evidence.flatMap(item => item.review.gaps ?? []))].slice(0, 8);
