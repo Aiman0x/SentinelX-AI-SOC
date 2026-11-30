@@ -287,6 +287,8 @@ export function reviewToolResult(action, result, error, context) {
     return { status: "partial", summary: "Connector returned a non-empty response, but no row array was available for semantic review.", supportedFindings: [], gaps: ["Response shape does not expose event rows for matching."], contradictions: [], count };
   }
   let matches = 0;
+  let outOfWindow = 0;
+  let missingTime = 0;
   let authFailures = false;
   let authSuccess = false;
   let processExecution = false;
@@ -298,6 +300,15 @@ export function reviewToolResult(action, result, error, context) {
     const userMatch = context.username && normalizeText(item.username) === normalizeText(context.username);
     const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowText.includes(String(ip).toLowerCase()));
     if (hostMatch || userMatch || ipMatch) {
+      const timeValue = item.observed_at ?? item.timestamp ?? item.time;
+      const eventTime = typeof timeValue === "string" || typeof timeValue === "number" ? Date.parse(timeValue) : Number.NaN;
+      const windowStart = context.startTime ? Date.parse(context.startTime) : Number.NaN;
+      const windowEnd = context.endTime ? Date.parse(context.endTime) : Number.NaN;
+      if (Number.isFinite(windowStart) && Number.isFinite(windowEnd) && Number.isFinite(eventTime)) {
+        if (eventTime < windowStart || eventTime > windowEnd) { outOfWindow++; continue; }
+      } else if (Number.isFinite(windowStart) && Number.isFinite(windowEnd)) {
+        missingTime++;
+      }
       matches++;
       const eventText = normalizeText([item.event_type, item.message, item.event_id, item.process_name, item.command_line].filter(Boolean).join(" "));
       if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
