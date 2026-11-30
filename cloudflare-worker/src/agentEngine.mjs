@@ -113,7 +113,7 @@ export function extractInvestigationContext(prompt, caseContext) {
     caseTitle: stringValue(incident.title) ?? stringValue(parsed.title),
     caseDescription: stringValue(incident.description) ?? stringValue(parsed.description),
     severity: stringValue(incident.severity) ?? stringValue(parsed.severity) ?? "unknown",
-    riskScore: Number.isFinite(Number(incident.risk_score ?? parsed.riskScore)) ? Number(incident.risk_score ?? parsed.riskScore) : null,
+    riskScore: (incident.risk_score ?? parsed.riskScore) !== null && (incident.risk_score ?? parsed.riskScore) !== undefined && Number.isFinite(Number(incident.risk_score ?? parsed.riskScore)) ? Number(incident.risk_score ?? parsed.riskScore) : null,
     riskLabel: stringValue(incident.risk_label) ?? stringValue(parsed.riskLabel),
     ruleKey: stringValue(incident.rule_key) ?? stringValue(parsed.ruleKey),
     host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
