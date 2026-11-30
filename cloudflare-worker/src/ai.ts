@@ -500,7 +500,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         const assessment = providers.assessment && typeof providers.assessment === "object" ? providers.assessment as Record<string, unknown> : {};
         const level = String(assessment.level ?? "provider data available");
         return {
-          step: index + 1, tool: "workspace_threat_intel_cache",
+          step: 0, tool: "workspace_threat_intel_cache",
           rationale: "Reuse previously consented workspace enrichment; no duplicate external request was made.",
           result: maskSensitive(JSON.stringify(payload)).slice(0, 5000),
           verification: { status: "partial", summary: "Cached external reputation signal; not local telemetry or proof of compromise.", supportedFindings: level === "high_risk_signal" || level === "suspicious_signal" ? ["Cached provider assessment: " + level + "."] : ["Cached provider metadata is available."], gaps: ["Reputation data does not establish attacker identity or prove activity in this environment."], contradictions: [], count: 1, threatIntelLevel: level },
