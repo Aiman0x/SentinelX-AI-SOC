@@ -1,4 +1,4 @@
-const clean = (value, max = 4000) => String(value ?? "—").replace(/[\\r\\n\\t]+/g, " ").slice(0, max);
+const clean = (value, max = 4000) => String(value ?? "—").replace(/[\r\n\t]+/g, " ").slice(0, max);
 const escapeHtml = (value, max = 4000) => clean(value, max)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
