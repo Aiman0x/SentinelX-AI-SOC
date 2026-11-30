@@ -314,7 +314,8 @@ export function reviewToolResult(action, result, error, context) {
     const metadata = threatMetadata(action.tool, result);
     const high = (metadata.abuseConfidenceScore ?? 0) >= 75 || metadata.maliciousCount >= 5 || metadata.urlscanMalicious || (metadata.urlscanScore ?? 0) >= 85;
     const suspicious = high || (metadata.abuseConfidenceScore ?? 0) >= 25 || metadata.maliciousCount > 0 || metadata.suspiciousCount > 0 || (metadata.urlscanScore ?? 0) >= 50;
-    const level = high ? "high_risk_signal" : suspicious ? "suspicious_signal" : "no_strong_negative_signal";
+    const hasProviderData = Boolean(metadata.country || metadata.networkOwner || metadata.asn !== null || metadata.reputation !== null || metadata.abuseConfidenceScore !== null || metadata.urlscanResultCount > 0);
+    const level = high ? "high_risk_signal" : suspicious ? "suspicious_signal" : hasProviderData ? "no_strong_negative_signal" : "insufficient_data";
     const details = [
       metadata.country ? "Provider country: " + metadata.country + " (IP registration/geolocation estimate, not precise attacker location)." : "",
       metadata.networkOwner ? "Network owner/ISP: " + metadata.networkOwner + "." : "",
@@ -326,7 +327,7 @@ export function reviewToolResult(action, result, error, context) {
     return {
       status: "partial",
       summary: "External provider returned reputation metadata; this is not local telemetry or proof of compromise.",
-      supportedFindings: [high ? "Provider returned a high-risk reputation signal for " + action.input.indicator + "." : suspicious ? "Provider returned a suspicious reputation signal for " + action.input.indicator + "." : "Provider returned indicator metadata for " + action.input.indicator + ".", ...details],
+      supportedFindings: [high ? "Provider returned a high-risk reputation signal for " + action.input.indicator + "." : suspicious ? "Provider returned a suspicious reputation signal for " + action.input.indicator + "." : hasProviderData ? "Provider returned metadata without a strong negative reputation signal for " + action.input.indicator + "." : "Provider did not return enough metadata to assess " + action.input.indicator + ".", ...details],
       gaps: ["External reputation does not establish who operated the address or the precise physical location of a person.", "Provider coverage and freshness may be incomplete."],
       contradictions: [],
       count: Math.max(count, metadata.urlscanResultCount),
@@ -419,7 +420,7 @@ export function applyEvidenceToState(state, action, review) {
   if (signals.networkTelemetry === true) state.flags.networkEvidenceFound = true;
   for (const hypothesis of state.hypotheses) {
     if (review.status === "unverified") continue;
-    if (hypothesis.id === "known_indicator" && review.threatIntelLevel && review.threatIntelLevel !== "no_strong_negative_signal") {
+    if (hypothesis.id === "known_indicator" && ["high_risk_signal", "suspicious_signal"].includes(review.threatIntelLevel)) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
