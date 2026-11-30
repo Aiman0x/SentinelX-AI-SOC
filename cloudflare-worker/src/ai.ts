@@ -393,7 +393,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           try { payload = JSON.parse(String(legacy.payload_json || "{}")); } catch { /* malformed legacy payload remains unavailable */ }
           const compact = (value: unknown, max: number) => {
             if (typeof value === "string") return value.slice(0, max);
-            try { return JSON.stringify(value ?? null).slice(0, max); } catch { return "[unavailable]"; }
+            try { return (JSON.stringify(value ?? null) ?? "null").slice(0, max); } catch { return "[unavailable]"; }
           };
           caseContext = JSON.stringify({
             recordType: "legacy_case_record",
