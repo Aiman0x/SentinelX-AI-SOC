@@ -247,7 +247,7 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
   const data=rows.results.map(row=>buildRuleFeedbackMetric(row));
   return json({data,source:"analyst_feedback",automaticRuleChanges:false});
  }
- const feedbackMatch=path.match(/^\\/api\\/incidents\\/([0-9a-f-]+)\\/feedback$/i);
+ const feedbackMatch=path.match(/^\/api\/incidents\/([0-9a-f-]+)\/feedback$/i);
  if(feedbackMatch&&req.method==="GET"){
   const incident=await env.DB.prepare("SELECT id,detection_json FROM security_incidents WHERE org_id=? AND id=?").bind(org,feedbackMatch[1]).first<{id:string;detection_json:string}>();
   if(!incident)return json({error:"Incident not found."},404);
