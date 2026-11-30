@@ -89,6 +89,14 @@ test("extracts entities from a manual prompt without a case record", () => {
   assert.equal(outbound.destinationIp, "1.1.1.1");
 });
 
+test("treats undirected public indicators as network investigation targets without guessing direction", () => {
+  const context = extractInvestigationContext("Investigate 8.8.8.8", "");
+  assert.equal(context.sourceIp, null);
+  assert.equal(context.destinationIp, null);
+  assert.equal(context.categories.network, true);
+  assert.equal(context.queryContains, "8.8.8.8");
+});
+
 test("reuses cached threat intelligence and avoids duplicate provider calls", () => {
   const cached = {
     indicator: "8.8.8.8", status: "complete", expiresAt: new Date(Date.now() + 60_000).toISOString(),
