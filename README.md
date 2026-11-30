@@ -65,7 +65,7 @@ Security telemetry enters one tenant-scoped pipeline:
 - Both paths validate and normalize events, then publish to Cloudflare Queue `sentinelx-events`. A successful HTTP `202` means queued for processing, not yet persisted.
 - The queue consumer writes the normalized event and sanitized raw event to D1 `security_events`. Unique `(org_id,dedup_key)` prevents duplicate delivery from creating duplicate rows.
 - The common schema includes schema version, source, event ID/type, severity, observed/received timestamps, host, source/destination IP, username and message. Raw source data is retained after secret-field scrubbing.
-- Queue delivery retries failures up to five times with delay; exhausted messages are routed to `sentinelx-events-dlq` for inspection/replay. Queue retention is configured by Cloudflare Queue settings.
+- Queue delivery uses bounded retry/backoff (up to ten queue deliveries); per-event detection attempts are separately capped at five. Exhausted messages are routed to `sentinelx-events-dlq` for inspection/replay. Queue retention is configured by Cloudflare Queue settings.
 - `GET /api/events?limit=100` returns only the authenticated user's organization events.
 
 The Worker owns the queue consumer. The D1 table is created by migration `0004_security_events.sql`; on the currently connected production database this schema was applied and verified. Do not send a tenant/org ID in event payloads to select a tenant.
@@ -91,10 +91,12 @@ For the existing Windows PowerShell collector, add the organization token to the
 
 ## Deployment and validation
 
-- The implementation is on `feat/byo-llm-multi-tenant-integrations`.
-- `validate-multitenant.yml` builds the frontend and bundles the Worker without deploying.
-- `deploy-worker.yml` applies the automatic D1 migration and deploys the Worker on updates to `main`.
-- The connected D1 schema/data changes have been applied. The updated Worker code is committed on the feature branch and the critical Activepieces flows validate successfully (zero invalid steps). The Worker code has not yet been deployed from this branch; merge/deploy is a separate release step.
+- All implementation phases are merged to `main`; see the phase documents under `docs/architecture/`.
+- `validate.yml`, `validate-multitenant.yml` and the Worker bundle workflow run tests/builds without deploying.
+- `deploy-worker.yml` builds the frontend and deploys the Worker + static assets on code pushes to `main`.
+- **The deploy workflow does not apply D1 migrations.** Apply pending SQL migrations to the configured D1 database separately, in order, after verifying the target database and current schema. Do not assume a Worker deployment also migrates the database.
+- Before a release is considered live, verify the deployed Worker version, API health, static UI, D1 schema, collector heartbeat, a real queued event and the report/feedback routes. See `docs/DEPLOYMENT_RUNBOOK.md`.
+- The connected production database already contains the base multi-tenant SOC schema and live records. New additive migrations `0008_durable_event_orchestration.sql` and `0009_analyst_feedback.sql` are maintained in `cloudflare-worker/migrations/`; apply them before using the corresponding Phase 6/7 endpoints.
 
 
 ## Connect your tools — connector framework
