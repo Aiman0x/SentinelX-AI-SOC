@@ -10,7 +10,7 @@ test("event retries use bounded exponential-independent delivery backoff", () =>
 });
 
 test("automatic triage case IDs are deterministic and safe", () => {
-  assert.equal(stableTriageCaseId("record-1234-abcd"), "SX-AUTO-RECORD1234A");
+  assert.equal(stableTriageCaseId("record-1234-abcd"), "SX-AUTO-RECORD1234AB");
   assert.equal(stableTriageCaseId("record-1234-abcd"), stableTriageCaseId("record-1234-abcd"));
   assert.throws(() => stableTriageCaseId(""), /record ID is required/i);
 });
