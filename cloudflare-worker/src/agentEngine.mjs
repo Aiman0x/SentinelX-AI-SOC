@@ -100,10 +100,10 @@ export function extractInvestigationContext(prompt, caseContext) {
   const auth = /auth|logon|login|password|4624|4625|failed_login|brute.force|spray/.test(lowered);
   const process = /process|powershell|command.line|script|sysmon|wscript|cscript|mshta|encodedcommand/.test(lowered);
   const privilege = /privilege|administrator|admin.group|group.membership|4672|4728|4732|4756|4720/.test(lowered);
-  const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp);
+  const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp) || indicators.some(item => ["ip", "url", "domain"].includes(item.type));
   const malware = /malware|virus|yara|clamav|file.hash|sha256|sha1|md5|ransomware/.test(lowered) || indicators.some(item => item.type === "hash");
   const source = normalizeSourceName(firstEvent.source ?? incident.source ?? parsed.source);
-  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp ?? indicators.find(item => item.type === "ip")?.value ?? null) : null;
+  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp ?? indicators.find(item => item.type === "ip")?.value ?? indicators.find(item => ["url", "domain"].includes(item.type))?.value ?? null) : null;
   const initialEvents = events.slice(0, 10).map(event => {
     const item = safeObject(event);
     let normalized = {};
