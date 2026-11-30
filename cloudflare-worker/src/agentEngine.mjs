@@ -154,16 +154,31 @@ function hostPriority(id, context, state) {
 }
 
 export function createInvestigationState(context, startedAt = Date.now()) {
-  return {
+  const state = {
     context,
     startedAt,
     visited: new Set(),
     evidence: [],
     decisionLog: [],
     hypotheses: context.hypotheses.map(item => ({ ...item, evidence: [] })),
-    flags: { highRiskIndicator: false, processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, networkEvidenceFound: false },
+    flags: {
+      highRiskIndicator: context.cachedThreatIntel.some(item => {
+        const assessment = safeObject(safeObject(safeObject(item).providers).assessment);
+        return ["high_risk_signal", "suspicious_signal"].includes(String(assessment.level ?? ""));
+      }),
+      processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, networkEvidenceFound: false
+    },
     stopReason: null
   };
+  const cachedLevel = context.cachedThreatIntel.some(item => String(safeObject(safeObject(safeObject(item).providers).assessment).level ?? "") === "high_risk_signal")
+    ? "high_risk_signal"
+    : context.cachedThreatIntel.some(item => String(safeObject(safeObject(safeObject(item).providers).assessment).level ?? "") === "suspicious_signal")
+      ? "suspicious_signal" : "none");
+  if (cachedLevel !== "none") {
+    const hypothesis = state.hypotheses.find(item => item.id === "known_indicator");
+    if (hypothesis) { hypothesis.status = "supported"; hypothesis.confidence = "moderate"; hypothesis.evidence.push("workspace threat-intelligence cache"); }
+  }
+  return state;
 }
 
 export function planNextAction(state, tools) {
