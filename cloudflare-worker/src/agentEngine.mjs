@@ -490,12 +490,13 @@ export function deterministicConclusion(state) {
       const assessment = safeObject(providers.assessment);
       const vt = safeObject(providers.virusTotal);
       const abuse = safeObject(providers.abuseIpDb);
+      const stats = safeObject(vt.analysisStats);
       const detail = [
         vt.country || abuse.country ? "country " + (vt.country || abuse.country) + " (estimate)" : "",
         vt.networkOwner || abuse.networkOwner ? "network owner " + (vt.networkOwner || abuse.networkOwner) : "",
         vt.asn ? "AS" + vt.asn : "",
         abuse.abuseConfidenceScore !== null && abuse.abuseConfidenceScore !== undefined ? "AbuseIPDB " + abuse.abuseConfidenceScore + "/100" : "",
-        vt.analysisStats && typeof vt.analysisStats === "object" ? "VirusTotal malicious " + (vt.analysisStats as Record<string, unknown>).malicious + ", suspicious " + (vt.analysisStats as Record<string, unknown>).suspicious : ""
+        vt.analysisStats && typeof vt.analysisStats === "object" ? "VirusTotal malicious " + stats.malicious + ", suspicious " + stats.suspicious : ""
       ].filter(Boolean);
       lines.push("- " + String(payload.indicator ?? "indicator") + ": " + String(assessment.level ?? "provider data available") + (detail.length ? "; " + detail.join("; ") : "") + " (cached; reputation signal only).");
     }
