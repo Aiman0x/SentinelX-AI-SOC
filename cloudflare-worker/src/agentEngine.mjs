@@ -442,8 +442,12 @@ export function reviewToolResult(action, result, error, context) {
 }
 
 function eventTimestamp(value) {
-  if (typeof value === "number") return value;
-  if (typeof value === "string") return Date.parse(value);
+  if (typeof value === "number") return Math.abs(value) <= 8.64e15 ? value : Number.NaN;
+  if (typeof value === "string") {
+    if (/^\d{10}$/.test(value)) return Number(value) * 1000;
+    if (/^\d{13}$/.test(value)) return Number(value);
+    return Date.parse(value);
+  }
   return Number.NaN;
 }
 
