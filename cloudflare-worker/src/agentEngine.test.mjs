@@ -84,6 +84,9 @@ test("extracts entities from a manual prompt without a case record", () => {
   assert.equal(context.host, "WS-01");
   assert.equal(context.username, "alice");
   assert.equal(context.sourceIp, "8.8.8.8");
+  const outbound = extractInvestigationContext("Investigate outbound connection to 1.1.1.1", "");
+  assert.equal(outbound.sourceIp, null);
+  assert.equal(outbound.destinationIp, "1.1.1.1");
 });
 
 test("reuses cached threat intelligence and avoids duplicate provider calls", () => {
