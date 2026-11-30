@@ -44,11 +44,16 @@ test("only marks globally routable IP addresses as public", () => {
   assert.equal(isPublicIpAddress("10.0.0.1"), false);
   assert.equal(isPublicIpAddress("100.64.0.1"), false);
   assert.equal(isPublicIpAddress("203.0.113.7"), false);
+  assert.equal(isPublicIpAddress("192.31.196.1"), false);
   assert.equal(isPublicIpAddress("224.0.0.1"), false);
   assert.equal(isPublicIpAddress("2001:4860:4860::8888"), true);
   assert.equal(isPublicIpAddress("fc00::1"), false);
   assert.equal(isPublicIpAddress("fe80::1"), false);
   assert.equal(isPublicIpAddress("2001:db8::1"), false);
+  assert.equal(isPublicIpAddress("2001:20::1"), false);
+  assert.equal(isPublicIpAddress("2001:0::1"), false);
+  assert.equal(isPublicIpAddress("2002:0808:0808::1"), false);
+  assert.equal(isPublicIpAddress("2606:4700:4700::1111"), true);
   assert.equal(isPublicIpAddress("::ffff:8.8.8.8"), true);
   assert.equal(isPublicIpAddress("not-an-ip"), false);
 });
