@@ -628,29 +628,20 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         method: "deterministic entity matching and provider-signal checks; not source authenticity or proof of compromise"
       };
       const generatedAt = new Date().toISOString();
-      const runPayload = JSON.stringify({
-        runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
-        engineMode, provider: selectedProvider, model: selectedModel, llmExplanationUsed,
-        plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion,
-        toolCalls: toolAttempts, maxSteps, maxDurationMs, retries: retryCount, stopReason: state.stopReason,
-        evidenceAssessment, accessMode: "read_only", generatedAt,
-        ...(llmExplanationIssue ? { llmExplanationIssue } : {})
-      });
-      await env.DB.prepare("INSERT INTO soc_records(id,org_id,entity_type,source_table,source_record_id,case_id,payload_json) VALUES(?,?,?,?,?,?,?)")
-        .bind(runAuditId, actor.organization_id, "agent_investigation", "ai_agent_runs", runAuditId, caseId || null, runPayload).run();
+      await persistRun("completed", conclusion, evidenceAssessment);
       await env.DB.prepare("UPDATE audit_logs SET outcome=?,details=? WHERE id=? AND org_id=?")
         .bind("Success", JSON.stringify({
           agent: "SentinelX Autonomous SOC Agent v2", engineMode, caseId: caseId || null,
           toolCalls: toolAttempts, maxToolCalls: maxSteps, retries: retryCount, stopReason: state.stopReason,
           evidenceAssessment, llmExplanationUsed, conclusionLength: conclusion.length,
-          accessMode: "read_only", persistedRunId: runAuditId
+          accessMode: "read_only", persistedRunId: runAuditId, persisted: persistedStatus === "completed"
         }), runAuditId, actor.organization_id).run();
       return json({
         runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
         engineMode, plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion,
         provider: selectedProvider, model: selectedModel, llmExplanationUsed,
         toolCalls: toolAttempts, maxSteps, retries: retryCount, stopReason: state.stopReason,
-        evidenceAssessment, accessMode: "read_only", attemptedFallbacks,
+        evidenceAssessment, accessMode: "read_only", attemptedFallbacks, persisted: persistedStatus === "completed", ...(persistenceIssue ? { persistenceIssue } : {}),
         estimatedInputTokens, inputTokenBudget: config?.maxInputTokens ?? 0, inputTruncated,
         ...(llmExplanationIssue ? { llmExplanationIssue } : {}), generatedAt
       });
