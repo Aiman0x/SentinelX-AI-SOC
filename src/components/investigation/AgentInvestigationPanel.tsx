@@ -131,6 +131,21 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
     {result && <div className="space-y-3 border-t border-sx-line pt-3">
       <div className="flex flex-wrap gap-2 text-[10px] text-sx-mute">{result.runId && <span className="mono">Saved run {result.runId}</span>}<span>{result.agent || AGENT_NAME}</span><span>{result.provider} · {result.model}</span><span>{result.engineMode || "code_first_deterministic"}</span><span>{result.toolCalls}/{result.maxSteps} tool calls</span><span>{result.retries || 0} retries</span><span>{result.accessMode}</span><span>Stop: {result.stopReason || "completed"}</span>{result.persisted === false && <span className="text-sx-warn">Run checkpoint not fully saved</span>}{result.estimatedInputTokens !== undefined && <span>~{result.estimatedInputTokens} input tokens</span>}{result.inputTruncated && <span className="text-sx-warn">Evidence was truncated to budget</span>}</div>
       {result.plan.length>0 && <div><h3 className="label">Agent plan</h3><ol className="mt-1 list-decimal space-y-1 pl-4 text-xs">{result.plan.map((p,i)=><li key={i}>{p}</li>)}</ol></div>}
+      {result.hypotheses && result.hypotheses.length > 0 && (
+        <div>
+          <h3 className="label">Investigation hypotheses</h3>
+          <div className="mt-1 space-y-1">
+            {result.hypotheses.map(item => (
+              <div key={item.id} className="flex flex-wrap items-center gap-2 rounded border border-sx-line px-2 py-1 text-[10px]">
+                <span className="font-medium">{item.label}</span>
+                <span className={item.status === "supported" ? "text-sx-gold" : "text-sx-mute"}>{item.status}</span>
+                <span className="text-sx-mute">Confidence: {item.confidence} (qualitative)</span>
+                {item.evidence?.length ? <span className="text-sx-mute">Sources: {item.evidence.join(", ")}</span> : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {result.evidenceAssessment && (
         <div className="rounded border border-sx-line p-2 text-[10px] text-sx-mute">
           <h3 className="label">Evidence review</h3>
