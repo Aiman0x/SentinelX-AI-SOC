@@ -513,6 +513,23 @@ export function applyEvidenceToState(state, action, review) {
   state.evidence.push({ tool: action.tool, goal: action.goal, indicator: action.input?.indicator ?? null, rationale: action.rationale, utility: action.utility, utilityBreakdown: action.utilityBreakdown, review });
   const latest = state.evidence[state.evidence.length - 1];
   const toolId = action.tool;
+  for (const event of asArray(review.matchedEvents)) {
+    const item = safeObject(event);
+    const eventKey = item.eventId ? "id:" + item.eventId : [item.time, item.source, item.eventType, item.host, item.username, item.sourceIp, item.destinationIp].join("|");
+    if (!state.timeline.some(existing => (existing.eventId ? "id:" + existing.eventId : [existing.time, existing.source, existing.eventType, existing.host, existing.username, existing.sourceIp, existing.destinationIp].join("|")) === eventKey)) {
+      state.timeline.push(item);
+    }
+  }
+  state.timeline.sort((a, b) => {
+    const left = eventTimestamp(a.time), right = eventTimestamp(b.time);
+    if (!Number.isFinite(left)) return 1;
+    if (!Number.isFinite(right)) return -1;
+    return left - right;
+  });
+  if (state.timeline.length > 100) state.timeline = state.timeline.slice(-100);
+  state.attackChain = buildAttackChain(state.timeline);
+  state.flags.accountCompromiseSequence = hasFailureThenSuccess(state.timeline);
+  state.rootCause = deriveRootCause(state.timeline, state.evidence);
   if (toolId === "virustotal" || toolId === "abuseipdb" || toolId === "urlscan") {
     if (review.threatIntelLevel === "high_risk_signal") state.flags.highRiskIndicator = true;
     if (review.threatIntelLevel === "suspicious_signal") state.flags.highRiskIndicator = true;
@@ -530,7 +547,7 @@ export function applyEvidenceToState(state, action, review) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
-    } else if (hypothesis.id === "account_compromise" && state.flags.authEventsFound && state.flags.authSuccessFound) {
+    } else if (hypothesis.id === "account_compromise" && state.flags.accountCompromiseSequence) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "suspicious_execution" && state.flags.processObserved) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
