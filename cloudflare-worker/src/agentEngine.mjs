@@ -418,6 +418,73 @@ export function reviewToolResult(action, result, error, context) {
   };
 }
 
+function eventTimestamp(value) {
+  if (typeof value === "number") return value;
+  if (typeof value === "string") return Date.parse(value);
+  return Number.NaN;
+}
+
+function hasFailureThenSuccess(timeline) {
+  const failures = timeline.filter(item => item.categories.includes("auth_failure") && item.username && Number.isFinite(eventTimestamp(item.time)));
+  const successes = timeline.filter(item => item.categories.includes("auth_success") && item.username && Number.isFinite(eventTimestamp(item.time)));
+  return successes.some(success => failures.some(failure =>
+    normalizeText(failure.username) === normalizeText(success.username) &&
+    (!failure.host || !success.host || normalizeText(failure.host) === normalizeText(success.host)) &&
+    eventTimestamp(failure.time) < eventTimestamp(success.time)
+  ));
+}
+
+function buildAttackChain(timeline) {
+  const ordered = [...timeline].sort((a, b) => eventTimestamp(a.time) - eventTimestamp(b.time));
+  const chain = [];
+  const add = (key, label) => { if (!chain.some(item => item.key === key)) chain.push({ key, label }); };
+  for (const event of ordered) {
+    for (const category of event.categories) {
+      if (category === "auth_failure") add(category, "Credential access attempts");
+      else if (category === "auth_success") add(category, "Successful authentication");
+      else if (category === "privilege_change") add(category, "Privilege or group change");
+      else if (category === "suspicious_execution") add(category, "Suspicious process or script execution");
+      else if (category === "malware_finding") add(category, "Malware or file detection");
+      else if (category === "network_activity") add(category, "Correlated network activity");
+    }
+  }
+  return chain;
+}
+
+function deriveRootCause(timeline, evidence) {
+  const categories = new Set(timeline.flatMap(item => item.categories));
+  const accountSequence = hasFailureThenSuccess(timeline);
+  const distinctSources = new Set(evidence.filter(item => item.review?.status === "consistent").map(item => item.tool)).size;
+  let summary = "A single root cause is not established from the available evidence. Continue collecting independent telemetry and validate the original alert.";
+  let confidence = "low";
+  if (accountSequence) {
+    summary = "Possible credential-based account compromise: failed authentication attempts were followed by a successful logon for the same account. This is a suspicious sequence, not proof that the account was taken over.";
+    confidence = distinctSources >= 2 ? "high" : "moderate";
+  } else if (categories.has("malware_finding")) {
+    summary = "A malware or file-detection finding was observed on the matched host. The initial delivery vector and whether execution succeeded remain unverified.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("privilege_change")) {
+    summary = "A privilege or group-membership change was observed. The authorization context and whether it followed a compromise remain unverified.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("suspicious_execution")) {
+    summary = "Suspicious process or script execution was observed. Review the parent process, command line and initiating account to determine the likely entry point.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("network_activity")) {
+    summary = "A network telemetry source returned activity matching the incident context. Reputation and network ownership can guide triage, but malicious communication is not confirmed.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("auth_failure")) {
+    summary = "Failed authentication activity was observed, but a successful follow-on logon or account compromise was not established.";
+    confidence = "low";
+  }
+  return {
+    summary,
+    confidence,
+    corroboratingSources: distinctSources,
+    timelineEvents: timeline.length,
+    caveats: ["Root-cause confidence is qualitative, not a probability.", "Missing or delayed telemetry can change the interpretation."]
+  };
+}
+
 export function applyEvidenceToState(state, action, review) {
   state.visited.add(action.actionKey);
   state.evidence.push({ tool: action.tool, goal: action.goal, indicator: action.input?.indicator ?? null, rationale: action.rationale, utility: action.utility, utilityBreakdown: action.utilityBreakdown, review });
