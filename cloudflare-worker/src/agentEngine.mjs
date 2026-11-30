@@ -27,7 +27,7 @@ function extractIndicators(prompt, eventText) {
   for (const rawUrl of urls.slice(0, 5)) {
     try {
       const parsed = new URL(rawUrl.replace(/[),.;]+$/, ""));
-      const hostIp = normalizeIpAddress(parsed.hostname);
+      const hostIp = normalizeIpAddress(parsed.hostname.replace(/^\[|\]$/g, ""));
       const isPublic = hostIp ? isPublicIpAddress(hostIp) : !/(?:localhost|\.local|\.internal)$/i.test(parsed.hostname);
       parsed.search = "";
       parsed.hash = "";
