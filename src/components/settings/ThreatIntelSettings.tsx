@@ -107,7 +107,8 @@ export function ThreatIntelSettings() {
         <div className="text-xs font-medium">AbuseIPDB</div>
         <div className="mt-1 text-[11px] text-sx-mute">{config.abuseIpDbConfigured ? "API key stored · hidden" : "Not configured"}</div>
       </div>
-    </div>}
+    </div>
+      <p className="text-[11px] text-sx-mute">{config.enabled ? "Automatic external enrichment is enabled for this workspace." : "Automatic external enrichment is currently disabled."}</p>}
     {config?.canManage ? <form onSubmit={save} className="space-y-3">
       <label className="block text-xs text-sx-mute">VirusTotal API key
         <input className="input mt-1" type="password" autoComplete="new-password" value={virusTotalApiKey} onChange={e => setVirusTotalApiKey(e.target.value)} placeholder={config.virusTotalConfigured ? "Saved key hidden — leave blank to keep it" : "Paste workspace VirusTotal API key"} disabled={busy} />
