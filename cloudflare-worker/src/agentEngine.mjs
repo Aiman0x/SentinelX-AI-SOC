@@ -68,10 +68,12 @@ export function extractInvestigationContext(prompt, caseContext) {
   const promptHost = String(prompt ?? "").match(/\b(?:host|computer|endpoint|asset)\s*(?:is|:|=)?\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})/i)?.[1] ?? null;
   const promptUser = String(prompt ?? "").match(/\b(?:user|account|username)\s*(?:is|:|=)?\s*([A-Za-z0-9._$@-]{1,128})/i)?.[1] ?? null;
   const promptIps = extractIpTokens(prompt);
+  const promptSourceIp = String(prompt ?? "").match(/\b(?:source|src|from)\s*(?:ip)?\s*[:=]?\s*([0-9a-fA-F:.]{3,45})/i)?.[1] ?? null;
+  const promptDestinationIp = String(prompt ?? "").match(/\b(?:destination|dest|to)\s*(?:ip)?\s*[:=]?\s*([0-9a-fA-F:.]{3,45})/i)?.[1] ?? null;
   const host = stringValue(incident.host) ?? stringValue(firstEvent.host) ?? stringValue(parsed.host) ?? stringValue(promptHost);
   const username = stringValue(incident.username) ?? stringValue(firstEvent.username) ?? stringValue(parsed.username) ?? stringValue(promptUser);
-  const sourceIp = normalizeIpAddress(incident.source_ip) ?? normalizeIpAddress(firstEvent.source_ip) ?? normalizeIpAddress(parsed.sourceIp) ?? normalizeIpAddress(parsed.source_ip) ?? promptIps[0] ?? null;
-  const destinationIp = normalizeIpAddress(firstEvent.destination_ip) ?? normalizeIpAddress(parsed.destinationIp) ?? normalizeIpAddress(parsed.destination_ip) ?? promptIps[1] ?? null;
+  const sourceIp = normalizeIpAddress(incident.source_ip) ?? normalizeIpAddress(firstEvent.source_ip) ?? normalizeIpAddress(parsed.sourceIp) ?? normalizeIpAddress(parsed.source_ip) ?? normalizeIpAddress(promptSourceIp);
+  const destinationIp = normalizeIpAddress(firstEvent.destination_ip) ?? normalizeIpAddress(parsed.destinationIp) ?? normalizeIpAddress(parsed.destination_ip) ?? normalizeIpAddress(promptDestinationIp);
   const eventId = stringValue(firstEvent.event_id) ?? stringValue(parsed.sourceEventId) ?? stringValue(parsed.event_id) ?? String(prompt ?? "").match(/\bevent\s*(?:id|#)\s*[:=]?\s*([A-Za-z0-9_-]{3,100})/i)?.[1] ?? null;
   const firstSeen = stringValue(incident.first_seen) ?? stringValue(firstEvent.observed_at) ?? stringValue(parsed.eventTime) ?? stringValue(parsed.event_time);
   const lastSeen = stringValue(incident.last_seen) ?? stringValue(firstEvent.observed_at) ?? firstSeen;
@@ -96,7 +98,7 @@ export function extractInvestigationContext(prompt, caseContext) {
     : sourceText.includes("sysmon") ? "sysmon"
     : sourceText.includes("suricata") ? "suricata"
     : sourceText.includes("zeek") ? "zeek" : sourceRaw;
-  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp) : null;
+  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp ?? indicators.find(item => item.type === "ip")?.value ?? null) : null;
   const hypotheses = [];
   if (auth) {
     hypotheses.push({ id: "credential_attack", label: "Brute force or password spraying", status: "unassessed", confidence: "low" });
