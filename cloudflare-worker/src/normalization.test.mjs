@@ -50,6 +50,7 @@ test("only marks globally routable IP addresses as public", () => {
   assert.equal(isPublicIpAddress("fc00::1"), false);
   assert.equal(isPublicIpAddress("fe80::1"), false);
   assert.equal(isPublicIpAddress("2001:db8::1"), false);
+  assert.equal(isPublicIpAddress("2000::1"), false);
   assert.equal(isPublicIpAddress("2001:20::1"), false);
   assert.equal(isPublicIpAddress("2001:0::1"), false);
   assert.equal(isPublicIpAddress("2002:0808:0808::1"), false);
