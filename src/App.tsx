@@ -13,6 +13,7 @@ import NotFound from './pages/NotFound';
 import Overview from './pages/Overview';
 import Playbooks from './pages/Playbooks';
 import Settings from './pages/Settings';
+import ThreatIntel from './pages/ThreatIntel';
 import Users from './pages/Users';
 import WindowsTelemetry from './pages/WindowsTelemetry';
 import { API_BASE_URL, apiGet, isDemoMode } from './services/apiClient';
@@ -154,6 +155,7 @@ function AuthenticatedApp() {
           <Route path="assets" element={<Assets />} />
           <Route path="integrations" element={<Integrations />} />
           <Route path="rules" element={<DetectionRules />} />
+        <Route path="threat-intel" element={<ThreatIntel />} />
           <Route path="playbooks" element={<Playbooks />} />
           <Route path="audit" element={<AuditLogs />} />
           <Route path="settings" element={<Settings />} />
