@@ -1,4 +1,4 @@
-import { Activity, BellRing, Radio, BookOpenCheck, Boxes, FolderKanban, LayoutDashboard, Microscope, Plug, ScrollText, Settings, UsersRound, type LucideIcon } from 'lucide-react';
+import { Activity, BellRing, Radio, BookOpenCheck, Boxes, FolderKanban, LayoutDashboard, Microscope, Plug, ScrollText, Settings, UsersRound, ShieldCheck, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
   to: string;
@@ -16,6 +16,7 @@ export const navItems: NavItem[] = [
   { to: '/assets', label: 'Assets & Endpoints', icon: Boxes },
   { to: '/integrations', label: 'Connect your tools', icon: Plug },
   { to: '/rules', label: 'Detection Rules', icon: Activity },
+  { to: '/threat-intel', label: 'Threat Intelligence', icon: ShieldCheck },
   { to: '/playbooks', label: 'Response Playbooks', icon: BookOpenCheck },
   { to: '/audit', label: 'Audit Logs', icon: ScrollText },
   { to: '/users', label: 'User Management', icon: UsersRound },
