@@ -1,7 +1,7 @@
 export type AgentTool = { id: string; name?: string; description?: string; health?: "verified" | "unverified" | "failed"; query: { fields: Array<{ key: string }> } };
 export type InvestigationContext = {
   prompt: string; caseId: string | null; caseTitle: string | null; caseDescription: string | null; severity: string;
-  host: string | null; username: string | null; sourceIp: string | null; destinationIp: string | null; eventId: string | null; source: string | null;
+  host: string | null; username: string | null; sourceIp: string | null; destinationIp: string | null; eventId: string | null; source: string | null; riskScore: number | null; riskLabel: string | null; ruleKey: string | null;
   firstSeen: string | null; lastSeen: string | null; startTime: string | null; endTime: string | null;
   eventTypes: string[]; eventText: string; indicators: Array<{ type: string; value: string; isPublic: boolean }>; cachedThreatIntel: Array<Record<string, unknown>>;
   queryContains: string | null; categories: Record<string, boolean>; hypotheses: Array<{ id: string; label: string; status: string; confidence: string }>; originalEventCount: number;
