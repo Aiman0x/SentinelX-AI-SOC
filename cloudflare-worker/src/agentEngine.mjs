@@ -262,11 +262,6 @@ function resultCount(result) {
   const rowCount = resultRows(result).length;
   return Number.isFinite(count) ? Math.max(count, rowCount) : rowCount;
 }
-function includesAny(text, patterns) {
-  const value = normalizeText(text);
-  return patterns.some(pattern => value.includes(pattern));
-}
-
 export function reviewToolResult(action, result, error, context) {
   if (error) return { status: "unverified", summary: "Read-only connector query failed; no evidence was accepted.", supportedFindings: [], gaps: [String(error).slice(0, 240)], contradictions: [], count: 0 };
   const count = resultCount(result);
@@ -370,7 +365,6 @@ export function applyEvidenceToState(state, action, review) {
   if (signals.processExecution === true) state.flags.processObserved = true;
   if (signals.privilegeChange === true) state.flags.privilegeObserved = true;
   if (signals.networkTelemetry === true) state.flags.networkEvidenceFound = true;
-  const summary = String(review.summary ?? "");
   for (const hypothesis of state.hypotheses) {
     if (review.status === "unverified") continue;
     if (hypothesis.id === "known_indicator" && review.threatIntelLevel && review.threatIntelLevel !== "no_strong_negative_signal") {
