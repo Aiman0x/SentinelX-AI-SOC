@@ -12,6 +12,7 @@ type Enrichment = {
 };
 type Config = { configured: boolean; virusTotalConfigured: boolean; abuseIpDbConfigured: boolean; allowExternalLookups: boolean; enabled: boolean; canManage: boolean };
 type TestResult = { ok: boolean; message: string; results?: Record<string, { status?: string; error?: string }> };
+type LookupResult = { data: unknown; queriedAt: string };
 
 export default function ThreatIntel() {
   const [items, setItems] = useState<Enrichment[]>([]);
@@ -20,6 +21,12 @@ export default function ThreatIntel() {
   const [error, setError] = useState("");
   const [test, setTest] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
+  const [provider, setProvider] = useState("virustotal");
+  const [indicatorType, setIndicatorType] = useState("ip");
+  const [indicator, setIndicator] = useState("");
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState("");
+  const [lookup, setLookup] = useState<LookupResult | null>(null);
 
   const load = useCallback(async () => {
     if (!isBackendConfigured) return;
@@ -42,6 +49,14 @@ export default function ThreatIntel() {
     catch (e) { setError(e instanceof Error ? e.message : "Provider test failed."); }
     finally { setTesting(false); }
   };
+  const runLookup = async () => {
+    setLookupBusy(true); setLookupError(""); setLookup(null);
+    try {
+      const result = await apiPost<LookupResult>(`/api/integrations/${provider}/query`, { type: indicatorType, indicator });
+      setLookup(result);
+    } catch (e) { setLookupError(e instanceof Error ? e.message : "Indicator lookup failed."); }
+    finally { setLookupBusy(false); }
+  };
 
   return <>
     <PageHeader title="Threat Intelligence" subtitle="Review public-IP enrichment, provider health and cached reputation evidence." />
@@ -59,6 +74,17 @@ export default function ThreatIntel() {
         </div>
         {test && <div className={`mt-3 rounded border p-3 text-xs ${test.ok ? "border-sx-ok/40 text-sx-ok" : "border-sx-warn/40 text-sx-warn"}`}>{test.message}<div className="mt-2 flex flex-wrap gap-3 text-[10px]">{Object.entries(test.results ?? {}).map(([name, value]) => <span key={name}>{name}: {value.status || "unknown"}</span>)}</div></div>}
         {!config?.enabled && <p className="mt-3 text-xs text-sx-warn">External lookups are disabled or no provider is configured. Configure keys and consent in Connect your tools → Threat Intelligence.</p>}
+      </section>
+      <section className="panel mt-4 space-y-3 p-4">
+        <div><h2 className="text-sm font-semibold">On-demand indicator lookup</h2><p className="mt-1 text-[11px] text-sx-mute">Run an audited, read-only lookup using a connector you have already configured. Private, loopback and reserved IP addresses are blocked before external requests.</p></div>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <label className="block text-xs text-sx-mute">Provider<select className="input mt-1 w-full" value={provider} onChange={e=>setProvider(e.target.value)}><option value="virustotal">VirusTotal</option><option value="abuseipdb">AbuseIPDB</option><option value="urlscan">URLScan</option></select></label>
+          <label className="block text-xs text-sx-mute">Indicator type<select className="input mt-1 w-full" value={indicatorType} onChange={e=>setIndicatorType(e.target.value)}><option value="ip">IP address</option><option value="domain">Domain</option><option value="url">URL</option><option value="hash">File hash</option></select></label>
+          <label className="block text-xs text-sx-mute sm:col-span-2">Indicator value<input className="input mt-1 w-full" value={indicator} onChange={e=>setIndicator(e.target.value)} maxLength={2048} placeholder="8.8.8.8 / example.com / SHA-256" /></label>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[10px] text-sx-mute">AbuseIPDB supports IP addresses only. Connector keys are read from encrypted backend storage.</span><button className="btn btn-primary btn-sm" disabled={lookupBusy || !indicator.trim()} onClick={()=>void runLookup()}>{lookupBusy ? "Looking up…" : "Run lookup"}</button></div>
+        {lookupError && <p role="alert" className="text-xs text-sx-red">{lookupError}</p>}
+        {lookup && <div className="rounded border border-sx-line bg-black/20 p-3"><div className="mb-2 flex flex-wrap justify-between gap-2 text-[10px] text-sx-mute"><span>Provider response · {provider}</span><span>{formatDateTime(lookup.queriedAt)}</span></div><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-[11px]">{JSON.stringify(lookup.data,null,2)}</pre></div>}
       </section>
       <section className="mt-4 space-y-3">
         <div className="flex items-end justify-between gap-3"><div><h2 className="text-sm font-semibold">Recent indicator enrichments</h2><p className="text-[11px] text-sx-mute">Scheduled lookups of public IPs observed in this workspace's telemetry. Private and loopback addresses are not externally queried.</p></div><span className="mono text-[10px] text-sx-mute">{items.length} records</span></div>
