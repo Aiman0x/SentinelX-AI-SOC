@@ -36,8 +36,9 @@ function extractIndicators(prompt, eventText) {
   }
   const hashes = source.match(/\b(?:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})\b/gi) ?? [];
   for (const hash of hashes.slice(0, 5)) indicators.push({ type: "hash", value: hash.toLowerCase(), isPublic: true });
-  const domains = source.match(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|pk|uk|dev|app|info|biz|xyz|online|site|cloud)\b/gi) ?? [];
+  const domains = source.match(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b/gi) ?? [];
   for (const domain of domains.slice(0, 5)) {
+    if (/\.(?:local|internal|lan|corp|test|example|invalid|localhost)$/i.test(domain)) continue;
     if (!indicators.some(item => item.value.toLowerCase() === domain.toLowerCase())) indicators.push({ type: "domain", value: domain.toLowerCase(), isPublic: true });
   }
   const seen = new Set();
