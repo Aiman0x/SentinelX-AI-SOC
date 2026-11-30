@@ -11,6 +11,7 @@ import { Panel, Select } from '../common/Controls';
 import { SeverityBadge } from '../common/SeverityBadge';
 import { StatusBadge } from '../common/StatusBadge';
 import { IncidentTimeline } from './IncidentTimeline';
+import { IncidentFeedback } from './IncidentFeedback';
 
 const STATUSES: CaseStatus[] = ['open', 'investigating', 'contained', 'resolved', 'closed'];
 const listValue = (value: unknown): string[] => Array.isArray(value) ? value.map(item => typeof item === 'string' ? item : JSON.stringify(item)) : [];
@@ -166,6 +167,8 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
           {c.detectionIncident && <button className="btn btn-gold" onClick={generateReport} disabled={reportLoading}><FileText className="h-3.5 w-3.5" /> {reportLoading ? 'Generating report…' : 'Generate detection report'}</button>}
         </div>
       </Panel>
+
+      {c.detectionIncident && <IncidentFeedback incidentId={c.id} />}
 
       {c.analysis && (
         <Panel title="Historical analysis from the original case record" bodyClass="p-4">
