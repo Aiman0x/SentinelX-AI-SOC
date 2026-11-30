@@ -234,7 +234,19 @@ function hostAdapter(id:"wazuh"|"sysmon"|"windows_security"|"suricata"|"zeek"|"c
         let event:unknown={},raw:unknown={};try{event=JSON.parse(String(row.normalized_json));}catch{}try{raw=JSON.parse(String(row.raw_json));}catch{}
         const find=(names:string[]):unknown=>{const wanted=new Set(names.map(x=>x.toLowerCase().replace(/[^a-z0-9]/g,"")));const visit=(node:unknown):unknown=>{if(!node||typeof node!=="object")return undefined;for(const [key,value] of Object.entries(node as Record<string,unknown>))if(wanted.has(key.toLowerCase().replace(/[^a-z0-9]/g,""))&&value!==null&&value!==undefined&&String(value)!=="")return value;for(const value of Object.values(node as Record<string,unknown>)){const found=visit(value);if(found!==undefined)return found;}return undefined;};return visit(event)??visit(raw);};
         const code=String(find(["eventID","eventCode"])??String(row.event_type||"").match(/(?:4624|5140|5145|5379|4798|4625|4672|4697|4720|4728|4732)/)?.[0]??row.event_type??"");
-        return {time:row.observed_at,type:code,user:row.username??null,host:row.host??null,logonType:find(["logonType","logon_type"])??null,process:find(["processName","process_name","image","processPath"])??null,ip:row.source_ip??find(["ipAddress","sourceIp","srcIp"])??null,share:find(["shareName","share_name","relativeTargetName"])??null,eventId:row.event_id,source:row.source,severity:row.severity};
+        return {
+          time:row.observed_at,type:code,user:row.username??null,host:row.host??null,
+          logonType:find(["logonType","logon_type"])??null,
+          process:find(["processName","process_name","image","processPath"])??null,
+          parentProcess:find(["parentProcessName","parent_process_name","parentImage"])??null,
+          commandLine:find(["commandLine","command_line","command"])??null,
+          ip:row.source_ip??find(["ipAddress","sourceIp","srcIp"])??null,
+          share:find(["shareName","share_name","relativeTargetName"])??null,
+          finding:find(["signature","threatName","malwareName","ruleName","yaraRule","detectionName","alertName"])??null,
+          filePath:find(["filePath","targetFileName","path","filename"])??null,
+          fileHash:find(["sha256","sha1","md5","hash"])??null,
+          eventId:row.event_id,source:row.source,severity:row.severity
+        };
       });
       const aggregate=(key:string)=>{const counts:Record<string,number>={};for(const row of data){const value=String((row as Record<string,unknown>)[key]??"unknown");counts[value]=(counts[value]||0)+1;}return counts;};
       return {data,count:data.length,source,window:{start:startTime||null,end:endTime||null,sinceMinutes:startTime?null:sinceMinutes},aggregates:{byType:aggregate("type"),byLogonType:aggregate("logonType"),byProcess:aggregate("process"),byUser:aggregate("user")},filters:{eventType:eventType||null,host:host||null,username:username||null,eventId:eventId||null,contains:contains||null}};
