@@ -210,6 +210,8 @@ export async function handleThreatIntelRoute(request: Request, env: ThreatIntelE
   if (path === "/api/threat-intel/config" && request.method === "POST") {
     if (!canManage) return json({ error: "Workspace owner/admin permission required." }, 403);
     if (!env.CONFIG_ENCRYPTION_KEY || !env.INTEGRATION_CONFIGS) return json({ error: "Encrypted integration storage is not configured." }, 503);
+    const contentLength = Number(request.headers.get("Content-Length"));
+    if (Number.isFinite(contentLength) && contentLength > 4096) return json({ error: "Threat-intelligence settings payload is too large." }, 413);
     let body: Record<string, unknown>;
     try { body = await request.json() as Record<string, unknown>; } catch { return json({ error: "Invalid JSON." }, 400); }
     const suppliedVirusTotal = typeof body.virusTotalApiKey === "string" ? body.virusTotalApiKey.trim() : "";
