@@ -84,7 +84,7 @@ function isRemoteAddress(value:unknown):boolean{
 }
 function incidentFingerprint(org:string,rule:string,e:EventRow){
  const observed=Date.parse(e.observed_at);
- const timeBucket=Number.isFinite(observed)?Math.floor(observed/(6*60*60*1000)):String(e.observed_at||"").slice(0,10);
+ const timeBucket=Number.isFinite(observed)?Math.floor(observed/(24*60*60*1000)):String(e.observed_at||"").slice(0,10);
  if(rule==="SX-AUTH-003")return [org,rule,(e.source_ip||"").toLowerCase(),timeBucket].join("|");
  const indicator=rule.startsWith("SX-NET")?(e.destination_ip||e.source_ip||""): (e.source_ip||"");
  const eventType=rule==="SX-WAZUH-001"?(e.event_type||"").toLowerCase():"";
