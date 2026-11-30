@@ -288,6 +288,10 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("Origin") ?? "";
     const cors = corsHeaders(origin, env);
 
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      return reply({ status: "ok", service: "sentinelx-api-gateway", checkedAt: new Date().toISOString() }, 200, cors);
+    }
+
     if (request.method === "OPTIONS") {
       return isAllowedOrigin(origin, env)
         ? new Response(null, { status: 204, headers: cors })
