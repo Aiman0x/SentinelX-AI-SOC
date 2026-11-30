@@ -27,7 +27,8 @@ The investigation planner is code-first. An LLM is not required to choose action
 - IP reputation lookups require a public/global IP. Private, loopback, link-local and reserved IPs are excluded.
 - URLs are only considered when explicitly included in the analyst prompt; query strings and fragments are removed before provider lookup. Private-IP and local URLs are excluded.
 - Domain and file-hash lookups are only considered when explicitly supplied in the analyst prompt, not automatically copied from event text.
-- Existing workspace threat-intelligence cache is reused without repeat provider calls.
+- Existing workspace threat-intelligence cache is reused without repeat provider calls. Provider metadata can include country, ASN, network owner/ISP, abuse reports and reputation detections.
+- Country/ASN/network-owner data describes provider-reported network registration or geolocation context; it does not identify the person operating an IP or establish a precise physical attacker location.
 - A deterministic evidence review distinguishes consistent, partial and unverified results. "Consistent" means entity and time-window matching only; it does not authenticate the source or prove compromise.
 - Optional LLM narrative is returned separately from the deterministic conclusion and cannot change the tool plan or execution history.
 
