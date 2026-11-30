@@ -57,9 +57,9 @@ test("replans after high-risk threat intelligence to prioritize network telemetr
 });
 
 test("verifies host matches conservatively and records gaps", () => {
-  const context = extractInvestigationContext("Investigate DESKTOP-01", JSON.stringify({ incident: { host: "DESKTOP-01" } }));
+  const context = extractInvestigationContext("Investigate DESKTOP-01", JSON.stringify({ incident: { host: "DESKTOP-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
   const action = { tool: "windows_security", input: {}, goal: "cross_source_correlation", rationale: "test", utility: 80, actionKey: "x" };
-  const review = reviewToolResult(action, { count: 1, data: [{ host: "DESKTOP-01", event_type: "windows_failed_login" }] }, null, context);
+  const review = reviewToolResult(action, { count: 1, data: [{ host: "DESKTOP-01", event_type: "windows_failed_login", observed_at: "2026-11-30T07:01:00Z" }] }, null, context);
   assert.equal(review.status, "consistent");
   assert.ok(review.gaps.length > 0);
 });
@@ -82,6 +82,14 @@ test("reuses cached threat intelligence and avoids duplicate provider calls", ()
   assert.equal(state.hypotheses.find(item => item.id === "known_indicator").status, "supported");
   const intelTools = tools.filter(tool => ["virustotal", "abuseipdb"].includes(tool.id));
   assert.equal(planNextAction(state, intelTools), null);
+});
+
+test("does not mark matching entities as consistent when events are outside the incident window", () => {
+  const context = extractInvestigationContext("Investigate DESKTOP-01", JSON.stringify({ incident: { host: "DESKTOP-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
+  const action = { tool: "windows_security", input: {}, goal: "cross_source_correlation", rationale: "test", utility: 80, actionKey: "x" };
+  const review = reviewToolResult(action, { count: 1, data: [{ host: "DESKTOP-01", event_type: "windows_failed_login", observed_at: "2026-11-30T08:00:00Z" }] }, null, context);
+  assert.equal(review.status, "partial");
+  assert.match(review.gaps[0], /outside the investigation window/i);
 });
 
 test("stop conditions and deterministic conclusion are explicit", () => {
