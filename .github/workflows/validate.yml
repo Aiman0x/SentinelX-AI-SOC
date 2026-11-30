@@ -36,6 +36,8 @@ jobs:
         run: npm ci
       - name: Build static assets for Worker validation
         run: npm run build
+      - name: Run event normalization unit tests
+        run: node --test cloudflare-worker/src/normalization.test.mjs
       - name: Validate Worker bundle without deploying
         run: npx --yes wrangler@4 deploy --dry-run --config cloudflare-worker/wrangler.toml
       - name: Validate Wazuh poller Python and installer

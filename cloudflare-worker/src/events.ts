@@ -1,5 +1,6 @@
 import { currentUser } from "./auth";
 import { evaluateSecurityEvent } from "./detections";
+import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
 
 export type NormalizedSecurityEvent = {
   organizationId: string; collectorId: string | null; eventId: string; dedupKey: string;
@@ -46,10 +47,9 @@ async function normalize(org:string,collectorId:string|null,source:string,value:
  const eventDetails=eventData&&typeof eventData==="object"?eventData as Record<string,unknown>:{};
  const wazuhData=eventDetails.data&&typeof eventDetails.data==="object"?eventDetails.data as Record<string,unknown>:{};
  const wazuhAgent=eventDetails.agent&&typeof eventDetails.agent==="object"?eventDetails.agent as Record<string,unknown>:{};
- const observedRaw=str(e.observedAt??outer.observedAt??e.timestamp??e.timeCreated??outer.timestamp??e["@timestamp"],80);
- const time=observedRaw?Date.parse(observedRaw):Date.now();
- if(!Number.isFinite(time))throw new Error("Event timestamp must be a valid date/time.");
- const observedAt=new Date(time).toISOString();
+ const observedValue=e.observedAt??outer.observedAt??e.timestamp??e.timeCreated??outer.timestamp??e["@timestamp"];
+ const normalizedTime=normalizeEventTimestamp(observedValue);
+ const observedAt=normalizedTime.iso;
  const rule=(e.rule??eventDetails.rule)&&typeof (e.rule??eventDetails.rule)==="object"?(e.rule??eventDetails.rule) as Record<string,unknown>:{};
  const user=e.user&&typeof e.user==="object"?(e.user as Record<string,unknown>).name:e.user;
  const eventId=str(e.eventId??outer.eventId??e.id??e._id,180)||await hash(source+":"+observedAt+":"+JSON.stringify(raw));
@@ -67,14 +67,16 @@ async function normalize(org:string,collectorId:string|null,source:string,value:
  const usernameText=str(usernameValue,255);
  const username=usernameText&&usernameText!=="-"&&usernameText.toLowerCase()!=="n/a"?usernameText:null;
  const sourceIpValue=e.sourceIp??e.srcIp??e.src_ip??e.source_ip??e.ipAddress??e.IpAddress??eventDetails.IpAddress??eventDetails.SourceAddress??wazuhData.srcip??wazuhData.src_ip??wazuhData.source_ip;
+ const srcIp=normalizeIpAddress(sourceIpValue);
  const sourceIpText=str(sourceIpValue,80);
- const srcIp=sourceIpText&&sourceIpText!=="-"?sourceIpText:null;
+ const sourceIpStatus=sourceIpValue===null||sourceIpValue===undefined||!sourceIpText||["-","unknown","n/a","null"].includes(sourceIpText.toLowerCase())?"missing":srcIp?"valid":"invalid";
  const destinationIpValue=e.destinationIp??e.dstIp??e.dest_ip??e.destination_ip??e.DestinationIp??eventDetails.DestinationIp??wazuhData.dstip??wazuhData.dst_ip??wazuhData.destination_ip;
+ const dstIp=normalizeIpAddress(destinationIpValue);
  const destinationIpText=str(destinationIpValue,80);
- const dstIp=destinationIpText&&destinationIpText!=="-"?destinationIpText:null;
+ const destinationIpStatus=destinationIpValue===null||destinationIpValue===undefined||!destinationIpText||["-","unknown","n/a","null"].includes(destinationIpText.toLowerCase())?"missing":dstIp?"valid":"invalid";
  const details=eventData&&typeof eventData==="object"?Object.entries(eventData as Record<string,unknown>).slice(0,24).map(([k,v])=>k+"="+str(v,180)).join(" "):"";
  const message=str(e.message??e.description??e.summary??[eventType,details].filter(Boolean).join(" | "),4000);
- const normalized:Record<string,unknown>={schemaVersion:"1.0",source,eventId,eventType,severity:sev,observedAt,host:str(host,255)||null,sourceIp:srcIp,destinationIp:dstIp,username,message,sourceIntegration:str(e.sourceIntegration??e.source_integration??source,160),dataOrigin:str(e.dataOrigin??e.data_origin??"UNVERIFIED",40),eventData:scrub(eventData)};
+ const normalized:Record<string,unknown>={schemaVersion:"1.1",source,eventId,eventType,severity:sev,observedAt,observedAtSource:normalizedTime.source,sourceIpStatus,destinationIpStatus,host:str(host,255)||null,sourceIp:srcIp,destinationIp:dstIp,username,message,sourceIntegration:str(e.sourceIntegration??e.source_integration??source,160),dataOrigin:str(e.dataOrigin??e.data_origin??"UNVERIFIED",40),eventData:scrub(eventData)};
  return {organizationId:org,collectorId,eventId,dedupKey,source,eventType,severity:sev,observedAt,receivedAt:new Date().toISOString(),host:normalized.host as string|null,sourceIp:srcIp,destinationIp:dstIp,username,message,normalized,raw};
 }
 async function collector(req:Request,env:EventEnv,header="Authorization"):Promise<CollectorRow|null>{
