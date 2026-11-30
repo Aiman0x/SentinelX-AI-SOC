@@ -460,8 +460,13 @@ export function deterministicConclusion(state) {
     "- " + (context.caseTitle || context.prompt.slice(0, 180) || "On-demand security investigation"),
     "- Host: " + (context.host || "not identified in supplied context"),
     "- Account: " + (context.username || "not identified in supplied context"),
+    "- Severity: " + context.severity,
     "- Source IP: " + (context.sourceIp || "not identified in supplied context"),
-    "- Read-only queries: " + state.evidence.length + " across " + (toolNames.join(", ") || "no connected tools"),
+    "- Destination IP: " + (context.destinationIp || "not identified in supplied context"),
+    "- Time window: " + (context.startTime && context.endTime ? context.startTime + " to " + context.endTime : "not specified"),
+    "- Event types: " + (context.eventTypes.join(", ") || "not identified"),
+    "- Read-only tool queries: " + state.evidence.length + " across " + (toolNames.join(", ") || "no connected tools"),
+    "- Cached workspace threat-intelligence results: " + context.cachedThreatIntel.length,
     "",
     "Hypothesis assessment:"
   ];
