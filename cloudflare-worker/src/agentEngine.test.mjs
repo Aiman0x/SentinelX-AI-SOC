@@ -42,6 +42,17 @@ test("planner prefers a verified relevant source and skips failed tools", () => 
   assert.notEqual(next.tool, "windows_security");
 });
 
+test("prefers a different telemetry source than the originating source", () => {
+  const context = extractInvestigationContext("Investigate failed logons", JSON.stringify({ linkedEvents: [{ source: "Windows Security", host: "WS-01", event_type: "windows_failed_login" }] }));
+  context.categories.auth = true;
+  const state = createInvestigationState(context);
+  const authTools = tools.filter(tool => ["windows_security", "wazuh"].includes(tool.id));
+  const action = planNextAction(state, authTools);
+  assert.equal(context.source, "windows_security");
+  assert.equal(action.tool, "wazuh");
+  assert.ok(action.utilityBreakdown.informationGain > 0);
+});
+
 test("replans after high-risk threat intelligence to prioritize network telemetry", () => {
   const context = extractInvestigationContext("Investigate outbound network connection to 8.8.8.8", "");
   context.categories.network = true;
