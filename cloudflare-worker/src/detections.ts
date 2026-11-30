@@ -83,10 +83,12 @@ function isRemoteAddress(value:unknown):boolean{
  return Boolean(ip&&ip!=="-"&&ip!=="unknown"&&ip!=="127.0.0.1"&&ip!=="::1"&&ip!=="::ffff:127.0.0.1"&&ip!=="0.0.0.0");
 }
 function incidentFingerprint(org:string,rule:string,e:EventRow){
- if(rule==="SX-AUTH-003")return [org,rule,(e.source_ip||"").toLowerCase()].join("|");
+ const observed=Date.parse(e.observed_at);
+ const timeBucket=Number.isFinite(observed)?Math.floor(observed/(6*60*60*1000)):String(e.observed_at||"").slice(0,10);
+ if(rule==="SX-AUTH-003")return [org,rule,(e.source_ip||"").toLowerCase(),timeBucket].join("|");
  const indicator=rule.startsWith("SX-NET")?(e.destination_ip||e.source_ip||""): (e.source_ip||"");
  const eventType=rule==="SX-WAZUH-001"?(e.event_type||"").toLowerCase():"";
- return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),indicator.toLowerCase(),eventType].join("|");
+ return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),indicator.toLowerCase(),eventType,timeBucket].join("|");
 }
 async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>}>>{
  const ev=parse(e.normalized_json) as Record<string,unknown>;const raw=parse(e.raw_json);const text=(e.event_type+" "+e.message).toLowerCase();const out=[];
@@ -171,7 +173,7 @@ async function loadThreatIntelContext(env:Env,e:EventRow):Promise<IntelContext>{
 }
 async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin",intelContext?:IntelContext){
  const key=incidentFingerprint(e.org_id,rule.key,e);const incidentId=uuid();const now=e.observed_at;
- await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN excluded.severity='critical' OR (excluded.severity='high' AND security_incidents.severity NOT IN ('critical')) OR (excluded.severity='medium' AND security_incidents.severity IN ('low','info')) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,updated_at=CURRENT_TIMESTAMP")
+ await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN excluded.severity='critical' OR (excluded.severity='high' AND security_incidents.severity NOT IN ('critical')) OR (excluded.severity='medium' AND security_incidents.severity IN ('low','info')) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,title=excluded.title,description=excluded.description,status='open',updated_at=CURRENT_TIMESTAMP")
  .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,rule.key==="SX-AUTH-003"?null:e.host,rule.key==="SX-AUTH-003"?null:e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
  const incident=await env.DB.prepare("SELECT id FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string}>();if(!incident)return;
  let related:EventRow[]=[e];
