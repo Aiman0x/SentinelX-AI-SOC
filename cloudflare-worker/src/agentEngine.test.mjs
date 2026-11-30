@@ -118,6 +118,16 @@ test("does not mark matching entities as consistent when events are outside the 
   assert.match(review.gaps[0], /outside the investigation window/i);
 });
 
+test("supports malware hypothesis only when matched telemetry contains a malware finding", () => {
+  const context = extractInvestigationContext("Investigate YARA malware finding on host WS-01", JSON.stringify({ incident: { host: "WS-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
+  const state = createInvestigationState(context);
+  const action = { tool: "yara", input: {}, goal: "malware_telemetry", rationale: "test", utility: 80, actionKey: "yara" };
+  const review = reviewToolResult(action, { count: 1, data: [{ host: "WS-01", time: "2026-11-30T07:01:00Z", type: "YARA_MATCH", finding: "Trojan.Win32" }] }, null, context);
+  applyEvidenceToState(state, action, review);
+  assert.equal(review.signals.malwareFinding, true);
+  assert.equal(state.hypotheses.find(item => item.id === "malware_artifact").status, "supported");
+});
+
 test("stop conditions and deterministic conclusion are explicit", () => {
   const context = extractInvestigationContext("Investigate a suspicious host", "");
   const state = createInvestigationState(context, Date.now() - 50_000);
