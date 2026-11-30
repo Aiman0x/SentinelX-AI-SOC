@@ -160,8 +160,39 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  }
  const totals=await env.DB.prepare("SELECT COUNT(*) AS event_count,COUNT(DISTINCT e.source) AS source_count FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=? AND ie.incident_id=?").bind(e.org_id,incident.id).first<{event_count:number;source_count:number}>();
  const evidenceTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM evidence_records WHERE org_id=? AND incident_id=?").bind(e.org_id,incident.id).first<{n:number}>();
- const confidence=Math.min(99,rule.confidence+Math.min(8,Math.max(0,Number(totals?.event_count||1)-1)*2)+(Number(totals?.source_count||1)>1?5:0));
- await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?").bind(Number(totals?.event_count||1),Number(evidenceTotal?.n||0),confidence,e.org_id,incident.id).run();
+ const eventCount=Number(totals?.event_count||1);
+ const sourceCount=Number(totals?.source_count||1);
+ const confidence=Math.min(99,rule.confidence+Math.min(8,Math.max(0,eventCount-1)*2)+(sourceCount>1?5:0));
+ const indicatorSet=new Set<string>();
+ for(const value of [e.source_ip,e.destination_ip]){
+  const ip=normalizeIpAddress(value);
+  if(ip&&isPublicIpAddress(ip))indicatorSet.add(ip);
+ }
+ const indicators=Array.from(indicatorSet).slice(0,2);
+ let threatIntelLevel="none";
+ const threatIntelSummary:Array<Record<string,unknown>>=[];
+ if(indicators.length){
+  const intelRows=await env.DB.prepare("SELECT source_record_id,payload_json FROM soc_records WHERE org_id=? AND entity_type='threat_intel_enrichment' AND source_table='indicator_cache' AND source_record_id IN ("+indicators.map(()=>"?").join(",")+")")
+   .bind(e.org_id,...indicators).all<{source_record_id:string;payload_json:string}>();
+  const levels:string[]=[];
+  for(const row of intelRows.results){
+   const payload=parse(row.payload_json) as Record<string,unknown>;
+   const expiresAt=typeof payload.expiresAt==="string"?Date.parse(payload.expiresAt):Number.NaN;
+   if(payload.status!=="complete"||!Number.isFinite(expiresAt)||expiresAt<=Date.now())continue;
+   const providers=(payload.providers&&typeof payload.providers==="object"?payload.providers:{}) as Record<string,unknown>;
+   const assessment=(providers.assessment&&typeof providers.assessment==="object"?providers.assessment:{}) as Record<string,unknown>;
+   const level=String(assessment.level||"none");
+   if(level!=="none")levels.push(level);
+   const vt=(providers.virusTotal&&typeof providers.virusTotal==="object"?providers.virusTotal:{}) as Record<string,unknown>;
+   const abuse=(providers.abuseIpDb&&typeof providers.abuseIpDb==="object"?providers.abuseIpDb:{}) as Record<string,unknown>;
+   threatIntelSummary.push({indicator:row.source_record_id,level,enrichedAt:payload.enrichedAt,virusTotalStatus:vt.status,abuseIpDbStatus:abuse.status});
+  }
+  threatIntelLevel=levels.includes("high_risk_signal")?"high_risk_signal":levels.includes("suspicious_signal")?"suspicious_signal":levels.includes("no_strong_negative_signal")?"no_strong_negative_signal":"none";
+ }
+ const risk=calculateIncidentRisk({severity:rule.severity,confidence,eventCount,sourceCount,threatIntelLevel});
+ const detection=JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType,riskScore:risk.score,riskLabel:risk.label,riskModelVersion:risk.modelVersion,riskIsProbability:false,riskFactors:risk.factors,threatIntel:threatIntelSummary});
+ await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),detection_json=?,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?")
+  .bind(eventCount,Number(evidenceTotal?.n||0),confidence,detection,e.org_id,incident.id).run();
 }
 export async function evaluateSecurityEvent(env:Env,eventId:string):Promise<void>{
  const e=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE id=?").bind(eventId).first<EventRow>();if(!e)return;
@@ -200,7 +231,7 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
   const ageFilter=status==="active"?`julianday(${latestReceived})>=julianday('now','-24 hours')`:
    status==="archived"?`julianday(${latestReceived})<julianday('now','-24 hours') AND julianday(${latestReceived})>=julianday('now','-30 days')`:
    `julianday(${latestReceived})>=julianday('now','-30 days')`;
-  const r=await env.DB.prepare(`SELECT si.id,si.incident_key,si.title,si.description,si.severity,si.confidence,si.status,si.first_seen,si.last_seen,si.event_count,si.host,si.username,si.source_ip,si.mitre_json,si.evidence_count,si.created_at,si.updated_at,${latestReceived} AS last_received_at,(SELECT group_concat(DISTINCT e.source) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS source_summary,(SELECT group_concat(DISTINCT e.event_id) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS event_ids,(SELECT group_concat(DISTINCT e.source_ip) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND e.source_ip IS NOT NULL) AS source_ips FROM security_incidents si WHERE si.org_id=? AND (${ageFilter}) AND (?='' OR EXISTS (SELECT 1 FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND lower(e.source)=?)) ORDER BY si.last_seen DESC LIMIT ?`)
+  const r=await env.DB.prepare(`SELECT si.id,si.incident_key,si.title,si.description,si.severity,si.confidence,json_extract(si.detection_json,'$.riskScore') AS risk_score,json_extract(si.detection_json,'$.riskLabel') AS risk_label,si.status,si.first_seen,si.last_seen,si.event_count,si.host,si.username,si.source_ip,si.mitre_json,si.evidence_count,si.created_at,si.updated_at,${latestReceived} AS last_received_at,(SELECT group_concat(DISTINCT e.source) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS source_summary,(SELECT group_concat(DISTINCT e.event_id) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS event_ids,(SELECT group_concat(DISTINCT e.source_ip) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND e.source_ip IS NOT NULL) AS source_ips FROM security_incidents si WHERE si.org_id=? AND (${ageFilter}) AND (?='' OR EXISTS (SELECT 1 FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND lower(e.source)=?)) ORDER BY si.last_seen DESC LIMIT ?`)
    .bind(org,source,source,limit).all();
   return json({data:r.results,retention:{view:status,activeHours:24,totalDays:30,source:source||"all"}});
  }
