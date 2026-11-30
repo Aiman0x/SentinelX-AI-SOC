@@ -295,6 +295,10 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     }
     if (origin && !isAllowedOrigin(origin, env)) return reply({ error: "Origin not allowed" }, 403);
 
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      return reply({ status: "ok", service: "sentinelx-api-gateway", checkedAt: new Date().toISOString() }, 200, cors);
+    }
+
     const reportResponse = await handleIncidentReportRoute(request, env, url.pathname);
     if (reportResponse) return new Response(reportResponse.body, { status: reportResponse.status, headers: { ...Object.fromEntries(reportResponse.headers), ...cors } });
 
