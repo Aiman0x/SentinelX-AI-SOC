@@ -647,10 +647,13 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
       });
     } catch (error) {
       if (activeRunAuditId) {
+        const failureReason = error instanceof Error ? maskSensitive(error.message).slice(0, 300) : "Agent investigation failed";
+        await env.DB.prepare("UPDATE soc_records SET payload_json=json_set(payload_json,'$.status','failed','$.failureReason',?),updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=? AND entity_type='agent_investigation'")
+          .bind(failureReason, actor.organization_id, activeRunAuditId).run().catch(() => undefined);
         await env.DB.prepare("UPDATE audit_logs SET outcome=?,details=? WHERE id=? AND org_id=?")
           .bind("Failure", JSON.stringify({
             agent: "SentinelX Autonomous SOC Agent v2",
-            error: error instanceof Error ? maskSensitive(error.message).slice(0, 300) : "Agent investigation failed"
+            error: failureReason
           }), activeRunAuditId, actor.organization_id).run().catch(() => undefined);
       }
       return json({ error: error instanceof Error ? maskSensitive(error.message).slice(0, 300) : "Agent investigation failed." }, 502);
