@@ -515,13 +515,14 @@ export function applyEvidenceToState(state, action, review) {
   const toolId = action.tool;
   for (const event of asArray(review.matchedEvents)) {
     const item = safeObject(event);
-    const eventKey = item.eventId ? "id:" + item.eventId : [item.time, item.source, item.eventType, item.host, item.username, item.sourceIp, item.destinationIp].join("|");
-    if (!state.timeline.some(existing => (existing.eventId ? "id:" + existing.eventId : [existing.time, existing.source, existing.eventType, existing.host, existing.username, existing.sourceIp, existing.destinationIp].join("|")) === eventKey)) {
+    const eventKey = item.eventId ? "id:" + item.source + ":" + item.eventId : [item.time, item.source, item.eventType, item.host, item.username, item.sourceIp, item.destinationIp].join("|");
+    if (!state.timeline.some(existing => (existing.eventId ? "id:" + existing.source + ":" + existing.eventId : [existing.time, existing.source, existing.eventType, existing.host, existing.username, existing.sourceIp, existing.destinationIp].join("|")) === eventKey)) {
       state.timeline.push(item);
     }
   }
   state.timeline.sort((a, b) => {
     const left = eventTimestamp(a.time), right = eventTimestamp(b.time);
+    if (!Number.isFinite(left) && !Number.isFinite(right)) return 0;
     if (!Number.isFinite(left)) return 1;
     if (!Number.isFinite(right)) return -1;
     return left - right;
@@ -548,7 +549,7 @@ export function applyEvidenceToState(state, action, review) {
     } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "account_compromise" && state.flags.accountCompromiseSequence) {
-      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+      hypothesis.status = "supported"; hypothesis.confidence = state.rootCause.confidence || "moderate";
     } else if (hypothesis.id === "suspicious_execution" && state.flags.processObserved) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "privilege_change" && state.flags.privilegeObserved) {
