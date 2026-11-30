@@ -3,7 +3,7 @@ import { apiGet, apiPost, isBackendConfigured } from "../../services/apiClient";
 import { Panel, Select } from "../common/Controls";
 
 type Disposition = "TRUE_POSITIVE" | "FALSE_POSITIVE" | "BENIGN_EXPECTED" | "NEEDS_MORE_DATA";
-type Feedback = { id: string; disposition: Disposition; notes: string; analyst_name: string; actor_id: string; updated_at: string };
+type Feedback = { id: string; rule_key: string; disposition: Disposition; notes: string; analyst_name: string; actor_id: string; updated_at: string };
 type RuleMetric = { rule_key: string; labeled_incidents: number; reviewed_incidents: number; true_positive: number; false_positive: number; conflicting: number; false_positive_rate: number | null; precision_estimate: number | null; review_recommended: boolean; metric_note: string };
 
 const OPTIONS = [
