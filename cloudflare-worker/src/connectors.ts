@@ -1,4 +1,5 @@
 import { currentUser } from "./auth";
+import { validateIndicator } from "./indicatorValidation.mjs";
 
 type Actor = { id: string; role: string; organization_id: string };
 type FieldSchema = { key: string; label: string; type: "text" | "password" | "url"; required?: boolean; placeholder: string; help?: string };
@@ -88,22 +89,6 @@ async function saved(context: AdapterContext, id: string) {
 }
 function health(context: AdapterContext,id:string,result:AdapterResult) {
   return context.env.INTEGRATION_CONFIGS.put(storageKey(context.actor,id)+":health",JSON.stringify(result));
-}
-function validateIndicator(input: Record<string,unknown>) {
-  const type = String(input.type || "").toLowerCase();
-  const value = typeof input.indicator === "string" ? input.indicator.trim() : "";
-  if (!value || value.length > 2048) throw new Error("Provide an indicator (IP, domain, URL, or file hash).");
-  if (type === "ip") {
-    if (!/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|[0-9a-fA-F:]{3,39})$/.test(value)) throw new Error("Enter a valid IP address.");
-  } else if (type === "domain") {
-    if (!/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/.test(value)) throw new Error("Enter a valid domain.");
-  } else if (type === "hash") {
-    if (!/^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(value)) throw new Error("Enter a valid MD5, SHA-1 or SHA-256 hash.");
-  } else if (type === "url") {
-    let u: URL; try { u = new URL(value); } catch { throw new Error("Enter a valid URL."); }
-    if (!["http:","https:"].includes(u.protocol) || u.username || u.password) throw new Error("Only HTTP/HTTPS URLs without embedded credentials are supported.");
-  } else throw new Error("Choose indicator type: ip, domain, url or hash.");
-  return {type,value};
 }
 const field = (key:string,label:string,placeholder:string,type:FieldSchema["type"]="text",required=false,help?:string):FieldSchema => ({key,label,placeholder,type,required,help});
 function threatAdapter(id:"virustotal"|"abuseipdb"|"urlscan"):ToolAdapter {
