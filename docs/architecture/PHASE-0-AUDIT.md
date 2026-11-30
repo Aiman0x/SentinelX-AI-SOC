@@ -208,9 +208,11 @@ Separate report paths:
 - Existing test documentation itself states that live webhook authentication testing remains unverified and UI tests are not written.
 
 ### CI result status
-- The GitHub status query for the current `main` commit returned no status entries in the connector response. This is not a pass result.
-- The source workflow definitions were inspected, but a new CI run could not be dispatched using the available GitHub actions in this session.
+- The latest GitHub Actions deployment run for current `main` commit `38d10919321324f38f1bf19806f70939c6be5580` is completed with **success** (run ID `43743271668`).
+- The run executed dependency installation, frontend production build and Cloudflare Worker/assets deployment; each job step returned success.
+- This is a genuine successful build/deployment workflow for the current main commit, not a new test suite run.
 - No local `npm run build` was executed in this environment.
+- The current validation workflow includes the Wazuh poller Python unit tests and syntax checks, but the successful deployment run above is not evidence that those validation-only checks ran on this commit.
 
 ## 8. Branch and deployment baseline
 
@@ -254,7 +256,7 @@ Separate report paths:
 - [x] Read current Cloudflare Worker deployment/version metadata without changing production.
 - [x] Created isolated audit branch from current main.
 - [x] Documented product gaps and implementation priorities.
-- [ ] Run the current mainline CI/build and capture an actual green result.
+- [x] Verified latest mainline build/deployment workflow completed successfully (run 43743271668).
 - [ ] Exercise real but controlled telemetry through collector → Queue → D1 → detection → investigation → report.
 - [ ] Verify production D1 migration state, KV secrets/configuration, queue/DLQ health and collector/poller heartbeat.
 - [ ] Confirm deployed Worker source/version corresponds to an approved release commit.
