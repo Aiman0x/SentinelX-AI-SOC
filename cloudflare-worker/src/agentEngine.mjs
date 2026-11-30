@@ -311,17 +311,24 @@ export function applyEvidenceToState(state, action, review) {
     if (review.threatIntelLevel === "high_risk_signal") state.flags.highRiskIndicator = true;
     if (review.threatIntelLevel === "suspicious_signal") state.flags.highRiskIndicator = true;
   }
-  if (["windows_security", "wazuh"].includes(toolId) && review.count > 0 && state.context.categories.auth) state.flags.authEventsFound = true;
-  if (toolId === "sysmon" && review.count > 0) state.flags.processObserved = true;
-  if (["suricata", "zeek"].includes(toolId) && review.count > 0) state.flags.networkEvidenceFound = true;
+  const signals = safeObject(review.signals);
+  if (signals.authFailures === true) state.flags.authEventsFound = true;
+  if (signals.authSuccess === true) state.flags.authSuccessFound = true;
+  if (signals.processExecution === true || (toolId === "sysmon" && review.count > 0)) state.flags.processObserved = true;
+  if (signals.privilegeChange === true) state.flags.privilegeObserved = true;
+  if (signals.networkTelemetry === true) state.flags.networkEvidenceFound = true;
   const summary = String(review.summary ?? "");
   for (const hypothesis of state.hypotheses) {
     if (review.status === "unverified") continue;
     if (hypothesis.id === "known_indicator" && review.threatIntelLevel && review.threatIntelLevel !== "no_strong_negative_signal") {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
-    } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound && includesAny(summary, ["match", "event row"])) {
+    } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
-    } else if (hypothesis.id === "suspicious_execution" && toolId === "sysmon" && review.count > 0) {
+    } else if (hypothesis.id === "account_compromise" && state.flags.authEventsFound && state.flags.authSuccessFound) {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "suspicious_execution" && state.flags.processObserved) {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "privilege_change" && state.flags.privilegeObserved) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "malicious_network" && state.flags.networkEvidenceFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
