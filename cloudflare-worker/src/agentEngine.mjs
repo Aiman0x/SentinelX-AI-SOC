@@ -296,10 +296,12 @@ export function reviewToolResult(action, result, error, context) {
   let privilegeChange = false;
   for (const row of rows) {
     const item = safeObject(row);
-    const rowText = JSON.stringify(item).toLowerCase();
-    const hostMatch = context.host && normalizeText(item.host) === normalizeText(context.host);
-    const userMatch = context.username && normalizeText(item.username) === normalizeText(context.username);
-    const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowText.includes(String(ip).toLowerCase()));
+    const hostValue = item.host ?? item.hostname ?? item.computer_name;
+    const userValue = item.username ?? item.user ?? item.account;
+    const hostMatch = context.host && normalizeText(hostValue) === normalizeText(context.host);
+    const userMatch = context.username && normalizeText(userValue) === normalizeText(context.username);
+    const rowIps = [item.source_ip, item.destination_ip, item.sourceIp, item.destinationIp, item.src_ip, item.dst_ip].map(normalizeIpAddress).filter(Boolean);
+    const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowIps.includes(ip));
     if (hostMatch || userMatch || ipMatch) {
       entityMatches++;
       const timeValue = item.observed_at ?? item.timestamp ?? item.time;
