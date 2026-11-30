@@ -13,11 +13,14 @@ const tools = [
 
 test("extracts case entities, time bounds, categories and public indicators", () => {
   const context = extractInvestigationContext("Investigate failed logins from 8.8.8.8", JSON.stringify({
-    incident: { id: "case-1", title: "Failed logons", severity: "high", host: "DESKTOP-01", username: "alice", source_ip: "8.8.8.8", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" },
+    incident: { id: "case-1", title: "Failed logons", severity: "high", risk_score: 82, risk_label: "high", rule_key: "SX-AUTH-001", host: "DESKTOP-01", username: "alice", source_ip: "8.8.8.8", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" },
     linkedEvents: [{ event_id: "evt-1", event_type: "windows_failed_login", source: "windows_security", host: "DESKTOP-01", username: "alice", source_ip: "8.8.8.8", observed_at: "2026-11-30T07:00:00Z" }]
   }));
   assert.equal(context.host, "DESKTOP-01");
   assert.equal(context.username, "alice");
+  assert.equal(context.riskScore, 82);
+  assert.equal(context.riskLabel, "high");
+  assert.equal(context.ruleKey, "SX-AUTH-001");
   assert.equal(context.categories.auth, true);
   assert.equal(context.indicators.find(x => x.value === "8.8.8.8").isPublic, true);
   const privateUrl = extractInvestigationContext("Check http://10.0.0.5/admin?token=secret", "");
