@@ -25,12 +25,12 @@ test("accepts ISO, Unix seconds and Unix milliseconds", () => {
   assert.equal(normalizeEventTimestamp("2026-11-30T07:00:00.000Z").iso, "2026-11-30T07:00:00.000Z");
   assert.equal(normalizeEventTimestamp(1796022000).iso, "2026-11-30T07:00:00.000Z");
   assert.equal(normalizeEventTimestamp(1796022000000).iso, "2026-11-30T07:00:00.000Z");
-  assert.equal(normalizeEventTimestamp("1796022000").iso, "2026-12-01T07:00:00.000Z");
+  assert.equal(normalizeEventTimestamp("1796022000").iso, "2026-11-30T07:00:00.000Z");
 });
 
 test("marks ingestion-time fallback and rejects invalid timestamps", () => {
   assert.deepEqual(normalizeEventTimestamp(undefined, 1796022000000), {
-    iso: "2026-12-01T07:00:00.000Z",
+    iso: "2026-11-30T07:00:00.000Z",
     source: "ingest_time"
   });
   assert.equal(normalizeEventTimestamp("2026-11-30T07:00:00Z").source, "event");
