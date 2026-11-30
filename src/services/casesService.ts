@@ -34,7 +34,7 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
     assets: host ? [host] : [],
     createdAt: firstSeen, updatedAt: lastSeen,
     overview: String(row.description ?? 'A detection rule matched incoming security telemetry.')
-      + ` Confidence: ${Number(row.confidence ?? 0)}%. Events: ${eventCount}. Source IP: ${sourceIp || 'not recorded'}.`
+      + ` Rule confidence: ${Number(row.confidence ?? 0)}% (heuristic). Events: ${eventCount}. Source IP: ${sourceIp || 'not recorded'}.`
       + (riskScore !== null ? ` Risk score: ${riskScore}/100 (${riskLabel || 'heuristic'}; not a probability).` : ""),
     notes: [],
     evidence: evidenceCount ? [`${evidenceCount} evidence snapshot(s) stored with SHA-256 integrity hashes.`] : [],
