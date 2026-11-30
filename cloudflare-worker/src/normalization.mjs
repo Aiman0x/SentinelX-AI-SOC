@@ -20,6 +20,57 @@ export function normalizeIpAddress(value) {
   return formatIPv6(words);
 }
 
+/**
+ * Conservative public-routability check. Private, loopback, link-local,
+ * carrier-grade NAT, documentation, benchmark, multicast and reserved ranges
+ * are excluded so they are never sent to external threat-intelligence APIs.
+ */
+export function isPublicIpAddress(value) {
+  const normalized = normalizeIpAddress(value);
+  if (!normalized) return false;
+  if (!normalized.includes(":")) return isPublicIPv4(parseIPv4(normalized));
+
+  const words = parseIPv6(normalized);
+  if (!words) return false;
+  const mapped = words.slice(0, 5).every(word => word === 0) && words[5] === 0xffff;
+  if (mapped) {
+    const v4 = [words[6] >> 8, words[6] & 255, words[7] >> 8, words[7] & 255];
+    return isPublicIPv4(v4);
+  }
+
+  // Only global-unicast 2000::/3 is eligible for external lookups.
+  if ((words[0] & 0xe000) !== 0x2000) return false;
+  if (words[0] === 0x2000 && words[1] <= 0x01ff) return false; // protocol assignments
+  if (words[0] === 0x2001 && words[1] === 0x0db8) return false; // documentation
+  if (words[0] === 0x2001 && words[1] === 0x0000) return false; // Teredo
+  if (words[0] === 0x2001 && words[1] === 0x0002 && words[2] === 0) return false; // benchmarking
+  if (words[0] === 0x2001 && words[1] >= 0x0010 && words[1] <= 0x001f) return false; // ORCHID v1
+  if (words[0] === 0x2001 && words[1] >= 0x0020 && words[1] <= 0x002f) return false; // ORCHID v2
+  if (words[0] === 0x2002) return false; // 6to4
+  if (words[0] === 0x3fff && (words[1] & 0xfff0) === 0) return false; // documentation
+  return true;
+}
+
+function isPublicIPv4(octets) {
+  if (!octets) return false;
+  const [a, b, c] = octets;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && c === 0) return false;
+  if (a === 192 && b === 0 && c === 2) return false;
+  if (a === 192 && b === 88 && c === 99) return false;
+  if (a === 192 && b === 31 && c === 196) return false;
+  if (a === 192 && b === 52 && c === 193) return false;
+  if (a === 192 && b === 175 && c === 48) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a === 198 && b === 51 && c === 100) return false;
+  if (a === 203 && b === 0 && c === 113) return false;
+  return true;
+}
+
 function parseIPv4(input) {
   const parts = input.split(".");
   if (parts.length !== 4) return null;

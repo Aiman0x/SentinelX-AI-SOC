@@ -5,6 +5,7 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { APP_VERSION } from '../components/layout/Sidebar';
 import { useApp } from '../context/AppContext';
 import { AIProviderSettings } from '../components/settings/AIProviderSettings';
+import { ThreatIntelSettings } from '../components/settings/ThreatIntelSettings';
 import { API_BASE_URL, ENVIRONMENT_LABEL, isBackendConfigured, apiPost } from '../services/apiClient';
 import { resetAllDemoData } from '../services/miscService';
 import { createLocalStore } from '../services/localStore';
@@ -62,7 +63,7 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Preferences are stored in this browser only." demo={false} />
+      <PageHeader title="Settings" subtitle="Application preferences stay in this browser; shared provider credentials are encrypted server-side." demo={false} />
       <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="panel h-fit p-2">
           {sections.map((s) => (
@@ -107,6 +108,7 @@ export default function Settings() {
             <div className="space-y-4 py-4 text-xs">
               <div className="flex justify-between gap-3"><span className="text-sx-mute">Backend API</span><span className="mono break-all">{isBackendConfigured ? API_BASE_URL : 'Not configured (demo mode)'}</span></div>
               <AIProviderSettings />
+              <ThreatIntelSettings />
               <p className="text-sx-mute">Per-tool security integrations are configured on the Integrations page. Credentials are stored server-side, not in the browser.</p>
             </div>
           )}

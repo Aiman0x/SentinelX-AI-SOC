@@ -4,3 +4,4 @@ export function normalizeEventTimestamp(
   value: unknown,
   fallbackMs?: number
 ): { iso: string; source: NormalizedTimestampSource };
+export function isPublicIpAddress(value: unknown): boolean;

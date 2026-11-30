@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
+import { isPublicIpAddress, normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
 
 test("normalizes IPv4 and rejects malformed values", () => {
   assert.equal(normalizeIpAddress("192.168.001.010"), "192.168.1.10");
@@ -35,4 +35,26 @@ test("marks ingestion-time fallback and rejects invalid timestamps", () => {
   });
   assert.equal(normalizeEventTimestamp("2026-11-30T07:00:00Z").source, "event");
   assert.throws(() => normalizeEventTimestamp("not-a-timestamp"), /valid date\/time/);
+});
+
+test("only marks globally routable IP addresses as public", () => {
+  assert.equal(isPublicIpAddress("8.8.8.8"), true);
+  assert.equal(isPublicIpAddress("1.1.1.1"), true);
+  assert.equal(isPublicIpAddress("192.168.1.1"), false);
+  assert.equal(isPublicIpAddress("10.0.0.1"), false);
+  assert.equal(isPublicIpAddress("100.64.0.1"), false);
+  assert.equal(isPublicIpAddress("203.0.113.7"), false);
+  assert.equal(isPublicIpAddress("192.31.196.1"), false);
+  assert.equal(isPublicIpAddress("224.0.0.1"), false);
+  assert.equal(isPublicIpAddress("2001:4860:4860::8888"), true);
+  assert.equal(isPublicIpAddress("fc00::1"), false);
+  assert.equal(isPublicIpAddress("fe80::1"), false);
+  assert.equal(isPublicIpAddress("2001:db8::1"), false);
+  assert.equal(isPublicIpAddress("2000::1"), false);
+  assert.equal(isPublicIpAddress("2001:20::1"), false);
+  assert.equal(isPublicIpAddress("2001:0::1"), false);
+  assert.equal(isPublicIpAddress("2002:0808:0808::1"), false);
+  assert.equal(isPublicIpAddress("2606:4700:4700::1111"), true);
+  assert.equal(isPublicIpAddress("::ffff:8.8.8.8"), true);
+  assert.equal(isPublicIpAddress("not-an-ip"), false);
 });

@@ -303,3 +303,14 @@ The following checks were performed through read-only Cloudflare API/D1 queries.
 - [ ] Complete a tested backup and rollback procedure.
 
 **Phase 0 is a source audit baseline, not a production-ready release gate.** The mainline build/deployment and Wazuh ingestion path have positive evidence; Windows Security freshness, queue/DLQ metrics, migration history and full end-to-end investigation/report validation remain open.
+
+
+## 12. Post-audit Phase 1 release verification
+
+- Phase 1 normalization changes were merged to main in commit `b5df861189fa73dcfa45650febd23cb213072da7`.
+- GitHub deployment workflow `46376347551` completed successfully.
+- Cloudflare confirms Worker version `109` (`2bac24c8-20d5-4a68-b30e-27e555c6a4ba`) is active at 100%.
+- PR checks completed successfully, including frontend build, Node normalization tests, Wrangler dry-run and Wazuh poller Python/shell validation.
+- A post-release read-only D1 query did not find any new event after deployment, so schema version 1.1 has not yet been observed in production.
+- The latest Wazuh collector heartbeat/event timestamp remained approximately 2026-11-30 07:06 UTC at the time of the post-release check; Windows Security source remained stale since 2026-11-14.
+- Therefore code deployment is verified, but post-release real-event smoke testing remains open. Restore/verify the collector before marking ingestion end-to-end PASS.

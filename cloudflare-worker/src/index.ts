@@ -6,6 +6,7 @@ import { handleConnectorRoute } from "./connectors";
 import { consumeEventBatch, handleEventRoute, NormalizedSecurityEvent, runScheduledRetention } from "./events";
 import { handleDetectionRoute } from "./detections";
 import { handleIncidentReportRoute } from "./incidentReports";
+import { handleThreatIntelRoute, runScheduledThreatIntelEnrichment } from "./threatIntel";
 // Detection, correlation and evidence processing is part of the event-ingestion runtime.
 export interface Env {
   ALLOWED_ORIGIN: string;
@@ -303,6 +304,9 @@ export default {
     const eventResponse = await handleEventRoute(request, env, url.pathname);
     if (eventResponse) return new Response(eventResponse.body, { status: eventResponse.status, headers: { ...Object.fromEntries(eventResponse.headers), ...cors } });
 
+    const threatIntelResponse = await handleThreatIntelRoute(request, env, url.pathname);
+    if (threatIntelResponse) return new Response(threatIntelResponse.body, { status: threatIntelResponse.status, headers: { ...Object.fromEntries(threatIntelResponse.headers), ...cors } });
+
     const connectorResponse = await handleConnectorRoute(request, env, url.pathname);
     if (connectorResponse) return new Response(connectorResponse.body, { status: connectorResponse.status, headers: { ...Object.fromEntries(connectorResponse.headers), ...cors } });
 
@@ -424,6 +428,6 @@ export default {
     await consumeEventBatch(batch, env);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(Promise.all([runScheduledAIReport(controller.cron, env), runScheduledMonitoring(env), ...(controller.cron === "0 * * * *" ? [runScheduledRetention(env)] : [])]).then(() => undefined));
+    ctx.waitUntil(Promise.all([runScheduledAIReport(controller.cron, env), runScheduledMonitoring(env), ...(controller.cron === "*/1 * * * *" ? [runScheduledThreatIntelEnrichment(env)] : []), ...(controller.cron === "0 * * * *" ? [runScheduledRetention(env)] : [])]).then(() => undefined));
   },
 };
