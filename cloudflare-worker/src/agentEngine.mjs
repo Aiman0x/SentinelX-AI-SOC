@@ -368,7 +368,7 @@ export function applyEvidenceToState(state, action, review) {
   const signals = safeObject(review.signals);
   if (signals.authFailures === true) state.flags.authEventsFound = true;
   if (signals.authSuccess === true) state.flags.authSuccessFound = true;
-  if (signals.processExecution === true || (toolId === "sysmon" && review.count > 0)) state.flags.processObserved = true;
+  if (signals.processExecution === true) state.flags.processObserved = true;
   if (signals.privilegeChange === true) state.flags.privilegeObserved = true;
   if (signals.networkTelemetry === true) state.flags.networkEvidenceFound = true;
   const summary = String(review.summary ?? "");
