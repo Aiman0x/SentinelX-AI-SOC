@@ -8,7 +8,7 @@ export type InvestigationContext = {
 };
 export type InvestigationState = {
   context: InvestigationContext; startedAt: number; visited: Set<string>;
-  evidence: Array<{ tool: string; goal: string; rationale: string; utility: number; utilityBreakdown: Record<string, number>; review: any }>;
+  evidence: Array<{ tool: string; goal: string; indicator?: string | null; rationale: string; utility: number; utilityBreakdown: Record<string, number>; review: any }>;
   decisionLog: Array<Record<string, unknown>>; hypotheses: Array<{ id: string; label: string; status: string; confidence: string; evidence: string[] }>;
   flags: Record<string, boolean>; stopReason: string | null;
 };
