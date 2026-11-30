@@ -241,6 +241,7 @@ function hostAdapter(id:"wazuh"|"sysmon"|"windows_security"|"suricata"|"zeek"|"c
           parentProcess:find(["parentProcessName","parent_process_name","parentImage"])??null,
           commandLine:find(["commandLine","command_line","command"])??null,
           ip:row.source_ip??find(["ipAddress","sourceIp","srcIp"])??null,
+          destinationIp:row.destination_ip??find(["destinationIp","destination_ip","dstIp"])??null,
           share:find(["shareName","share_name","relativeTargetName"])??null,
           finding:find(["signature","threatName","malwareName","ruleName","yaraRule","detectionName","alertName"])??null,
           filePath:find(["filePath","targetFileName","path","filename"])??null,
