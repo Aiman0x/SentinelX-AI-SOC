@@ -75,14 +75,19 @@ function deepField(value:unknown,names:string[]):unknown{
 function windowsEventCode(e:EventRow,normalized:unknown,raw:unknown):string{
  const explicit=deepField(normalized,["eventID","eventCode","winEventID"])??deepField(raw,["eventID","eventCode","winEventID"]);
  if(explicit!==undefined&&/^\d{3,5}$/.test(String(explicit)))return String(explicit);
- const match=(e.event_type+" "+e.message).match(/(?:windows[_ -]?)?(?:event[_ -]?)?(4624|5140|5145|5379|4798)\b/i);
+ const match=(e.event_type+" "+e.message).match(/(?:windows[_ -]?)?(?:event[_ -]?)?(4624|4625|4672|4697|4720|4728|4732|4756|5140|5145|5379|4798|1102|4104)\b/i);
  return match?.[1]||"";
 }
 function isRemoteAddress(value:unknown):boolean{
  const ip=String(value||"").trim().toLowerCase();
  return Boolean(ip&&ip!=="-"&&ip!=="unknown"&&ip!=="127.0.0.1"&&ip!=="::1"&&ip!=="::ffff:127.0.0.1"&&ip!=="0.0.0.0");
 }
-function incidentFingerprint(org:string,rule:string,e:EventRow){return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),(e.source_ip||"").toLowerCase()].join("|");}
+function incidentFingerprint(org:string,rule:string,e:EventRow){
+ if(rule==="SX-AUTH-003")return [org,rule,(e.source_ip||"").toLowerCase()].join("|");
+ const indicator=rule.startsWith("SX-NET")?(e.destination_ip||e.source_ip||""): (e.source_ip||"");
+ const eventType=rule==="SX-WAZUH-001"?(e.event_type||"").toLowerCase():"";
+ return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),indicator.toLowerCase(),eventType].join("|");
+}
 async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>}>>{
  const ev=parse(e.normalized_json) as Record<string,unknown>;const raw=parse(e.raw_json);const text=(e.event_type+" "+e.message).toLowerCase();const out=[];
  const eventCode=windowsEventCode(e,ev,raw);
@@ -136,10 +141,13 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
 async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin"){
  const key=incidentFingerprint(e.org_id,rule.key,e);const incidentId=uuid();const now=e.observed_at;
  await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN excluded.severity='critical' OR (excluded.severity='high' AND security_incidents.severity NOT IN ('critical')) OR (excluded.severity='medium' AND security_incidents.severity IN ('low','info')) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,updated_at=CURRENT_TIMESTAMP")
- .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,e.host,e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
+ .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,rule.key==="SX-AUTH-003"?null:e.host,rule.key==="SX-AUTH-003"?null:e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
  const incident=await env.DB.prepare("SELECT id FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string}>();if(!incident)return;
  let related:EventRow[]=[e];
- if(rule.key==="SX-AUTH-001"||rule.key==="SX-AUTH-002"){
+ if(rule.key==="SX-AUTH-003"){
+  const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login') ORDER BY observed_at LIMIT 100").bind(e.org_id,e.source_ip,e.observed_at,e.observed_at).all<EventRow>();
+  if(rows.results.length)related=rows.results;
+ } else if(rule.key==="SX-AUTH-001"||rule.key==="SX-AUTH-002"){
   const eventFilter=rule.key==="SX-AUTH-001"?"(lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')":"(lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login' OR lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')";
   const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND "+eventFilter+" ORDER BY observed_at LIMIT 100").bind(e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at).all<EventRow>();
   if(rows.results.length)related=rows.results;
