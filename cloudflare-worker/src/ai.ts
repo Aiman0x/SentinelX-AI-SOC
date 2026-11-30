@@ -471,7 +471,21 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         "Method: model-based incident context, goal-based hypotheses, utility-ranked actions and verification after each result.",
         ...state.hypotheses.map(item => "Hypothesis: " + item.label)
       ];
-      const evidence: Array<{ step: number; tool: string; rationale: string; result: unknown; verification: any; attempts: number; utility: number; utilityBreakdown: unknown }> = [];
+      const evidence: Array<{ step: number; tool: string; rationale: string; result: unknown; verification: any; attempts: number; utility: number; utilityBreakdown: unknown }> = context.cachedThreatIntel.map((item, index) => {
+        const payload = item as Record<string, unknown>;
+        const providers = payload.providers && typeof payload.providers === "object" ? payload.providers as Record<string, unknown> : {};
+        const assessment = providers.assessment && typeof providers.assessment === "object" ? providers.assessment as Record<string, unknown> : {};
+        const level = String(assessment.level ?? "provider data available");
+        return {
+          step: index + 1, tool: "workspace_threat_intel_cache",
+          rationale: "Reuse previously consented workspace enrichment; no duplicate external request was made.",
+          result: maskSensitive(JSON.stringify(payload)).slice(0, 5000),
+          verification: { status: "partial", summary: "Cached external reputation signal; not local telemetry or proof of compromise.", supportedFindings: level === "high_risk_signal" || level === "suspicious_signal" ? ["Cached provider assessment: " + level + "."] : ["Cached provider metadata is available."], gaps: ["Reputation data does not establish attacker identity or prove activity in this environment."], contradictions: [], count: 1, threatIntelLevel: level },
+          attempts: 0, utility: 100, utilityBreakdown: { cachedEvidence: 100, externalRequestCost: 0 }
+        };
+      });
+      for (const item of evidence) state.decisionLog.push({ step: 0, selectedTool: item.tool, goal: "cached_indicator_enrichment", rationale: item.rationale, resultStatus: "partial", resultCount: 1 });
+      if (evidence.length) plan.push("Reused " + evidence.length + " cached workspace threat-intelligence result(s); no repeat provider request.");
       let toolAttempts = 0;
       let retryCount = 0;
       const maxRetries = 1;
