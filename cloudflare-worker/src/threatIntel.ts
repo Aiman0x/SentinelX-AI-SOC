@@ -1,8 +1,7 @@
-import { currentUser } from "./auth";
+import { currentUser, type AuthEnv } from "./auth";
 import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 
-type ThreatIntelEnv = {
-  DB: D1Database;
+type ThreatIntelEnv = AuthEnv & {
   INTEGRATION_CONFIGS: KVNamespace;
   CONFIG_ENCRYPTION_KEY: string;
 };
@@ -188,7 +187,7 @@ function parsePayload(value: string): Record<string, unknown> {
 
 export async function handleThreatIntelRoute(request: Request, env: ThreatIntelEnv, path: string): Promise<Response | null> {
   if (!path.startsWith("/api/threat-intel/")) return null;
-  const actor = await currentUser(request, env as Parameters<typeof currentUser>[1]) as ThreatIntelActor | null;
+  const actor = await currentUser(request, env) as ThreatIntelActor | null;
   if (!actor) return json({ error: "Authentication required" }, 401);
   const canManage = actor.role === "owner" || actor.role === "admin";
 
