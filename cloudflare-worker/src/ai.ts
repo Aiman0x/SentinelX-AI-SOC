@@ -587,7 +587,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           }
         }
 
-        const serialized = JSON.stringify(result ?? null);
+        const serialized = JSON.stringify(result ?? null) ?? "null";
         const safeEvidence = maskSensitive(serialized).slice(0, 8000);
         const truncated = serialized.length > 8000;
         const review = reviewToolResult(action, result, toolError || null, context);
