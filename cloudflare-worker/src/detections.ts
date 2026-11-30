@@ -1,6 +1,7 @@
 import { currentUser } from "./auth";
 import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 import { calculateIncidentRisk } from "./riskScoring.mjs";
+import { isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
 
 type Severity = "critical"|"high"|"medium"|"low"|"info";
 type Env = { DB:D1Database };
@@ -98,7 +99,7 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  const remoteSourceIp=e.source_ip??deepField(ev,["ipAddress","sourceIp","srcIp"])??deepField(raw,["ipAddress","sourceIp","srcIp"]);
  const shareName=String(deepField(ev,["shareName","share_name","relativeTargetName"])??deepField(raw,["shareName","share_name","relativeTargetName"])??"");
  const targetGroup=String(deepField(ev,["TargetUserName","TargetGroupName","GroupName"])??deepField(raw,["TargetUserName","TargetGroupName","GroupName"])??"");
- const privilegedGroup=/(?:domain admins|enterprise admins|schema admins|administrators|account operators|server operators|backup operators|dnsadmins)/i.test(targetGroup);
+ const privilegedGroup=isPrivilegedGroupName(targetGroup);
  const systemAccount=/^(?:SYSTEM|NT AUTHORITY\\SYSTEM|(?:[^\\]+\\)?SYSTEM)$/i.test(String(e.username||"").trim());
  const servicesProcess=/services\.exe$/i.test(processName.replace(/\//g,"\\"));
  const benignServiceLogon=eventCode==="4624"&&logonType==="5"&&systemAccount&&servicesProcess;
@@ -113,7 +114,8 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  const success=hasIdentity?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
  if(failures>=3&&success>0&&(/success|4624/.test(text)))out.push({key:"SX-AUTH-002",title:"Failed Logons Followed by Success",description:`${failures} failed logons followed by a successful logon for the same account/source within 10 minutes.`,severity:"critical",confidence:94,mitre:[{id:"T1110",name:"Brute Force"},{id:"T1078",name:"Valid Accounts"}]});
  const sprayAccounts=e.source_ip&&(/fail|4625/.test(text))?await count("SELECT COUNT(DISTINCT lower(username)) n FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')",e.org_id,e.source_ip,e.observed_at,e.observed_at):0;
- if(sprayAccounts>=5)out.push({key:"SX-AUTH-003",title:"Possible Password Spraying",description:`${sprayAccounts} distinct accounts received failed authentication attempts from the same source IP within 10 minutes.`,severity:sprayAccounts>=10?"critical":"high",confidence:sprayAccounts>=10?94:88,mitre:[{id:"T1110",name:"Brute Force"}]});
+ const sprayFinding=passwordSprayFinding(sprayAccounts);
+ if(sprayFinding)out.push({key:"SX-AUTH-003",title:"Possible Password Spraying",description:`${sprayFinding.distinctAccountCount} distinct accounts received failed authentication attempts from the same source IP within 10 minutes.`,severity:sprayFinding.severity,confidence:sprayFinding.confidence,mitre:[{id:"T1110",name:"Brute Force"}]});
  if(/powershell|encodedcommand|wscript|cscript|mshta/.test(text))out.push({key:"SX-END-001",title:"Suspicious Script Interpreter Activity",description:"Script interpreter activity matched a high-risk execution pattern.",severity:"high",confidence:78,mitre:[{id:"T1059",name:"Command and Scripting Interpreter"}]});
  if(/runonce|currentversion\\run|scheduled.?task|service.?install/.test(text))out.push({key:"SX-END-002",title:"Persistence-Related Configuration Change",description:"Event indicates a persistence-related configuration change.",severity:"high",confidence:80,mitre:[{id:"T1053",name:"Scheduled Task/Job"}]});
  if(!benignServiceLogon&&!noisyInventoryEvent&&(remoteNetworkLogon||remoteAdminShare))out.push({key:"SX-END-003",title:"Unexpected Remote Service Logon",description:remoteNetworkLogon?("Windows network logon (type "+logonType+") from remote source "+String(remoteSourceIp)+"."):("Remote access to administrative share "+shareName+" recorded by Windows event "+eventCode+"."),severity:"high",confidence:remoteAdminShare?82:76,mitre:[{id:"T1021",name:"Remote Services"}]});
