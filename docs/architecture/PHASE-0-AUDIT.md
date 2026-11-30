@@ -314,3 +314,13 @@ The following checks were performed through read-only Cloudflare API/D1 queries.
 - A post-release read-only D1 query did not find any new event after deployment, so schema version 1.1 has not yet been observed in production.
 - The latest Wazuh collector heartbeat/event timestamp remained approximately 2026-11-30 07:06 UTC at the time of the post-release check; Windows Security source remained stale since 2026-11-14.
 - Therefore code deployment is verified, but post-release real-event smoke testing remains open. Restore/verify the collector before marking ingestion end-to-end PASS.
+
+
+## 13. Phase 2 deployment and workspace configuration verification
+
+- Phase 2 threat-intelligence code and UI were merged in PR `#58`; the mainline deployment workflow `46377708689` completed successfully.
+- Cloudflare reports Worker version `110` (`1a42196c-a68b-4664-9044-45aba121d200`) active at 100%, deployed 2026-11-30 07:57:55 UTC.
+- Read-only KV key listing for the workspace-specific shared threat-intelligence configuration returned no matching key. Therefore the feature is deployed but no workspace VirusTotal/AbuseIPDB credentials have been configured in the new shared scope, and automatic external lookups remain disabled.
+- Existing user-scoped connector credentials, if any, were not copied into workspace scope because that would silently broaden who can use them and authorize third-party sharing without explicit owner/admin consent.
+- No third-party lookups were executed during deployment or audit.
+- A real provider test requires a workspace owner/admin to configure a provider key and explicitly authorize external lookups in Settings. The one-time connection test uses only public test IP `8.8.8.8`.
