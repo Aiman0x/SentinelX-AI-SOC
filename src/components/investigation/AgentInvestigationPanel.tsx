@@ -157,9 +157,9 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
         <div>
           <h3 className="label">Collected evidence & verification</h3>
           <div className="mt-1 space-y-2">
-            {result.steps.map(step => (
-              <details key={step.step} className="rounded border border-sx-line p-2">
-                <summary className="cursor-pointer text-xs">{step.step}. {step.tool} — {step.rationale} · {step.verification?.status || "unverified"} · {step.attempts || 1} attempt(s)</summary>
+            {result.steps.map((step, index) => (
+              <details key={step.tool + "-" + step.step + "-" + index} className="rounded border border-sx-line p-2">
+                <summary className="cursor-pointer text-xs">{step.step === 0 ? "Cached" : step.step}. {step.tool} — {step.rationale} · {step.verification?.status || "unverified"} · {step.attempts || 1} attempt(s)</summary>
                 {step.utility !== undefined && <p className="mt-1 text-[10px] text-sx-mute">Utility {step.utility}/100 · Information gain {step.utilityBreakdown?.informationGain ?? "—"} · Risk reduction {step.utilityBreakdown?.riskReduction ?? "—"} · Uncertainty reduction {step.utilityBreakdown?.uncertaintyReduction ?? "—"} · Cost {step.utilityBreakdown?.cost ?? "—"}</p>}
                 <p className="mt-2 text-[10px] text-sx-mute">{step.verification?.summary || "No evidence review returned."}</p>
                 {step.verification?.metadata && <div className="mt-2 rounded bg-sx-panel p-2 text-[10px]"><span className="font-semibold">Indicator context:</span> {Object.entries(step.verification.metadata).filter(([,value]) => value !== null && value !== undefined && typeof value !== "object").map(([key,value]) => key + ": " + String(value)).join(" · ")}</div>}
