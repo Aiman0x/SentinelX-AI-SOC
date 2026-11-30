@@ -172,7 +172,9 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
           </div>
         </div>
       )}
-      <div><h3 className="label">Conclusion</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.conclusion}</p></div>
+      <div><h3 className="label">Deterministic assessment</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.conclusion}</p></div>
+      {result.llmExplanation && <div><h3 className="label">Optional AI explanation</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.llmExplanation}</p><p className="mt-1 text-[10px] text-sx-mute">Narrative layer only; the code-driven findings and evidence review above remain authoritative.</p></div>}
+      {result.llmExplanationIssue && <p className="text-[10px] text-sx-warn">{result.llmExplanationIssue}</p>}
       <p className="text-[10px] text-sx-mute">Every tool call is audit logged. Tool calls are read-only. Conclusions require analyst verification; no containment or remediation is executed.</p>
     </div>}
   </section>;
