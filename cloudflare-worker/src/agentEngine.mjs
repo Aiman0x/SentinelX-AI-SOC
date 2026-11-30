@@ -65,14 +65,14 @@ export function extractInvestigationContext(prompt, caseContext) {
   })].filter(Boolean).join(" ").slice(0, 8000);
   const combined = [prompt, incident.title, incident.description, parsed.title, parsed.source, eventText].filter(Boolean).join(" ");
   const lowered = normalizeText(combined);
-  const promptHost = String(prompt ?? "").match(/\\b(?:host|computer|endpoint|asset)\\s*(?:is|:|=)?\\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})/i)?.[1] ?? null;
-  const promptUser = String(prompt ?? "").match(/\\b(?:user|account|username)\\s*(?:is|:|=)?\\s*([A-Za-z0-9._$@-]{1,128})/i)?.[1] ?? null;
+  const promptHost = String(prompt ?? "").match(/\b(?:host|computer|endpoint|asset)\s*(?:is|:|=)?\s*([A-Za-z0-9][A-Za-z0-9._-]{2,63})/i)?.[1] ?? null;
+  const promptUser = String(prompt ?? "").match(/\b(?:user|account|username)\s*(?:is|:|=)?\s*([A-Za-z0-9._$@-]{1,128})/i)?.[1] ?? null;
   const promptIps = extractIpTokens(prompt);
   const host = stringValue(incident.host) ?? stringValue(firstEvent.host) ?? stringValue(parsed.host) ?? stringValue(promptHost);
   const username = stringValue(incident.username) ?? stringValue(firstEvent.username) ?? stringValue(parsed.username) ?? stringValue(promptUser);
   const sourceIp = normalizeIpAddress(incident.source_ip) ?? normalizeIpAddress(firstEvent.source_ip) ?? normalizeIpAddress(parsed.sourceIp) ?? normalizeIpAddress(parsed.source_ip) ?? promptIps[0] ?? null;
   const destinationIp = normalizeIpAddress(firstEvent.destination_ip) ?? normalizeIpAddress(parsed.destinationIp) ?? normalizeIpAddress(parsed.destination_ip) ?? promptIps[1] ?? null;
-  const eventId = stringValue(firstEvent.event_id) ?? stringValue(parsed.sourceEventId) ?? stringValue(parsed.event_id) ?? String(prompt ?? "").match(/\\bevent\\s*(?:id|#)\\s*[:=]?\\s*([A-Za-z0-9_-]{3,100})/i)?.[1] ?? null;
+  const eventId = stringValue(firstEvent.event_id) ?? stringValue(parsed.sourceEventId) ?? stringValue(parsed.event_id) ?? String(prompt ?? "").match(/\bevent\s*(?:id|#)\s*[:=]?\s*([A-Za-z0-9_-]{3,100})/i)?.[1] ?? null;
   const firstSeen = stringValue(incident.first_seen) ?? stringValue(firstEvent.observed_at) ?? stringValue(parsed.eventTime) ?? stringValue(parsed.event_time);
   const lastSeen = stringValue(incident.last_seen) ?? stringValue(firstEvent.observed_at) ?? firstSeen;
   const startTime = firstSeen ? addMinutes(firstSeen, -10) : null;
