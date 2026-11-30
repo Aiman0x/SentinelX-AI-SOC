@@ -4,6 +4,7 @@ import { applyEvidenceToState, createInvestigationState, deterministicConclusion
 
 const tools = [
   { id: "windows_security", health: "verified", query: { fields: ["limit","host","username","startTime","endTime","sinceMinutes","contains"].map(key => ({ key })) } },
+  { id: "wazuh", health: "verified", query: { fields: ["limit","host","username","startTime","endTime","sinceMinutes","contains"].map(key => ({ key })) } },
   { id: "sysmon", health: "verified", query: { fields: ["limit","host","startTime","endTime","sinceMinutes","contains"].map(key => ({ key })) } },
   { id: "virustotal", health: "verified", query: { fields: [{key:"type"},{key:"indicator"}] } },
   { id: "abuseipdb", health: "unverified", query: { fields: [{key:"type"},{key:"indicator"}] } },
