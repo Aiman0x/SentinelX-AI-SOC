@@ -1,16 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, apiPost, isBackendConfigured } from "../../services/apiClient";
 
+type AgentVerification = {
+  status: "consistent" | "partial" | "unverified";
+  summary: string;
+  supportedFindings: string[];
+  gaps: string[];
+  contradictions: string[];
+  metadata?: Record<string, unknown>;
+  threatIntelLevel?: string;
+  count?: number;
+};
+type AgentStep = {
+  step: number;
+  tool: string;
+  rationale: string;
+  result: unknown;
+  attempts?: number;
+  utility?: number;
+  utilityBreakdown?: Record<string, number>;
+  verification?: AgentVerification;
+};
 type AgentResult = {
   agent: string;
+  engineMode?: string;
   plan: string[];
-  steps: { step: number; tool: string; rationale: string; result: unknown; attempts?: number; verification?: { status: "consistent" | "partial" | "unverified"; summary: string; supportedFindings: string[]; gaps: string[]; contradictions: string[] } }[];
+  hypotheses?: { id: string; label: string; status: string; confidence: string; evidence?: string[] }[];
+  decisionLog?: Record<string, unknown>[];
+  steps: AgentStep[];
   conclusion: string;
+  llmExplanation?: string;
+  llmExplanationUsed?: boolean;
+  llmExplanationIssue?: string;
   provider: string;
   model: string;
   toolCalls: number;
   maxSteps: number;
   accessMode: string;
+  stopReason?: string;
+  persisted?: boolean;
+  persistenceIssue?: string;
   estimatedInputTokens?: number;
   inputTokenBudget?: number;
   inputTruncated?: boolean;
@@ -32,7 +61,7 @@ type SavedAgentRun = {
   evidenceAssessment?: { consistent: number; partial: number; unverified: number; method: string };
 };
 
-const AGENT_NAME = "SentinelX SOC Investigator v1";
+const AGENT_NAME = "SentinelX Autonomous SOC Agent v2";
 
 export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
   const [prompt, setPrompt] = useState(caseId ? "Investigate this case using the original event evidence and connected read-only security tools. Verify the source event, correlate relevant host/account activity around the event time, distinguish historical AI conclusions from newly collected evidence, and report observed facts, hypotheses, confidence, evidence gaps, contradictions and defensive next steps. Do not execute response actions." : "");
@@ -97,7 +126,7 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
     </label>
     <div className="flex flex-wrap items-end gap-3">
       <button className="btn btn-primary btn-sm" onClick={run} disabled={!isBackendConfigured||busy||!prompt.trim()}>{busy ? "Investigating…" : "Run agent investigation"}</button>
-      <span className="text-[10px] text-sx-mute">Case-specific investigations auto-start · Fixed agent/model · Read-only · 5 connector attempts · 1 controlled retry</span>
+      <span className="text-[10px] text-sx-mute">Case investigations auto-start · Code-first utility planner · Optional LLM explanation · Up to 8 read-only tool calls · 1 retry</span>
     </div>
     {caseId && history.length > 0 && <div className="space-y-2 border-t border-sx-line pt-3">
       <h3 className="label">Saved investigation history ({history.length})</h3>
@@ -111,8 +140,23 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
     </div>}
     {error && <p role="alert" className="text-xs text-sx-red">{error}</p>}
     {result && <div className="space-y-3 border-t border-sx-line pt-3">
-      <div className="flex flex-wrap gap-2 text-[10px] text-sx-mute">{result.runId && <span className="mono">Saved run {result.runId}</span>}<span>{result.agent || AGENT_NAME}</span><span>{result.provider} · {result.model}</span><span>{result.toolCalls}/{result.maxSteps} connector attempts</span><span>{result.retries || 0} retries</span><span>{result.accessMode}</span>{result.estimatedInputTokens !== undefined && <span>~{result.estimatedInputTokens} input tokens</span>}{result.inputTruncated && <span className="text-sx-warn">Evidence was truncated to budget</span>}</div>
+      <div className="flex flex-wrap gap-2 text-[10px] text-sx-mute">{result.runId && <span className="mono">Saved run {result.runId}</span>}<span>{result.agent || AGENT_NAME}</span><span>{result.provider} · {result.model}</span><span>{result.engineMode || "code_first_deterministic"}</span><span>{result.toolCalls}/{result.maxSteps} tool calls</span><span>{result.retries || 0} retries</span><span>{result.accessMode}</span><span>Stop: {result.stopReason || "completed"}</span>{result.persisted === false && <span className="text-sx-warn">Run checkpoint not fully saved</span>}{result.estimatedInputTokens !== undefined && <span>~{result.estimatedInputTokens} input tokens</span>}{result.inputTruncated && <span className="text-sx-warn">Evidence was truncated to budget</span>}</div>
       {result.plan.length>0 && <div><h3 className="label">Agent plan</h3><ol className="mt-1 list-decimal space-y-1 pl-4 text-xs">{result.plan.map((p,i)=><li key={i}>{p}</li>)}</ol></div>}
+      {result.hypotheses && result.hypotheses.length > 0 && (
+        <div>
+          <h3 className="label">Investigation hypotheses</h3>
+          <div className="mt-1 space-y-1">
+            {result.hypotheses.map(item => (
+              <div key={item.id} className="flex flex-wrap items-center gap-2 rounded border border-sx-line px-2 py-1 text-[10px]">
+                <span className="font-medium">{item.label}</span>
+                <span className={item.status === "supported" ? "text-sx-gold" : "text-sx-mute"}>{item.status}</span>
+                <span className="text-sx-mute">Confidence: {item.confidence} (qualitative)</span>
+                {item.evidence?.length ? <span className="text-sx-mute">Sources: {item.evidence.join(", ")}</span> : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {result.evidenceAssessment && (
         <div className="rounded border border-sx-line p-2 text-[10px] text-sx-mute">
           <h3 className="label">Evidence review</h3>
@@ -124,10 +168,12 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
         <div>
           <h3 className="label">Collected evidence & verification</h3>
           <div className="mt-1 space-y-2">
-            {result.steps.map(step => (
-              <details key={step.step} className="rounded border border-sx-line p-2">
-                <summary className="cursor-pointer text-xs">{step.step}. {step.tool} — {step.rationale} · {step.verification?.status || "unverified"} · {step.attempts || 1} attempt(s)</summary>
+            {result.steps.map((step, index) => (
+              <details key={step.tool + "-" + step.step + "-" + index} className="rounded border border-sx-line p-2">
+                <summary className="cursor-pointer text-xs">{step.step === 0 ? "Cached" : step.step}. {step.tool} — {step.rationale} · {step.verification?.status || "unverified"} · {step.attempts ?? 1} attempt(s)</summary>
+                {step.utility !== undefined && <p className="mt-1 text-[10px] text-sx-mute">Utility {step.utility}/100 · Information gain {step.utilityBreakdown?.informationGain ?? "—"} · Risk reduction {step.utilityBreakdown?.riskReduction ?? "—"} · Uncertainty reduction {step.utilityBreakdown?.uncertaintyReduction ?? "—"} · Cost {step.utilityBreakdown?.cost ?? "—"}</p>}
                 <p className="mt-2 text-[10px] text-sx-mute">{step.verification?.summary || "No evidence review returned."}</p>
+                {step.verification?.metadata && <div className="mt-2 rounded bg-sx-panel p-2 text-[10px]"><span className="font-semibold">Indicator context:</span> {Object.entries(step.verification.metadata).filter(([,value]) => value !== null && value !== undefined && typeof value !== "object").map(([key,value]) => key + ": " + String(value)).join(" · ")}</div>}
                 {step.verification?.supportedFindings?.length ? <p className="mt-1 text-[10px]">Supported: {step.verification.supportedFindings.join("; ")}</p> : null}
                 {step.verification?.gaps?.length ? <p className="mt-1 text-[10px] text-sx-warn">Gaps: {step.verification.gaps.join("; ")}</p> : null}
                 {step.verification?.contradictions?.length ? <p className="mt-1 text-[10px] text-sx-red">Contradictions: {step.verification.contradictions.join("; ")}</p> : null}
@@ -137,7 +183,9 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
           </div>
         </div>
       )}
-      <div><h3 className="label">Conclusion</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.conclusion}</p></div>
+      <div><h3 className="label">Deterministic assessment</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.conclusion}</p></div>
+      {result.llmExplanation && <div><h3 className="label">Optional AI explanation</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.llmExplanation}</p><p className="mt-1 text-[10px] text-sx-mute">Narrative layer only; the code-driven findings and evidence review above remain authoritative.</p></div>}
+      {result.llmExplanationIssue && <p className="text-[10px] text-sx-warn">{result.llmExplanationIssue}</p>}
       <p className="text-[10px] text-sx-mute">Every tool call is audit logged. Tool calls are read-only. Conclusions require analyst verification; no containment or remediation is executed.</p>
     </div>}
   </section>;
