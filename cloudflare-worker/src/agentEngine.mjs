@@ -217,6 +217,11 @@ export function planNextAction(state, tools) {
     if (["virustotal", "abuseipdb", "urlscan"].includes(id)) {
       for (const indicator of context.indicators) {
         if (!indicator.isPublic) continue;
+        const cached = context.cachedThreatIntel.some(item => {
+          const payload = safeObject(item);
+          return String(payload.indicator ?? "").toLowerCase() === indicator.value.toLowerCase();
+        });
+        if (cached) continue;
         if (id === "abuseipdb" && indicator.type !== "ip") continue;
         if (id === "urlscan" && !["ip", "domain", "url"].includes(indicator.type)) continue;
         const input = makeInput(tool, { type: indicator.type, indicator: indicator.value });
