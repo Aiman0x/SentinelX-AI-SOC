@@ -1,0 +1,328 @@
+import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
+
+const stringValue = value => typeof value === "string" && value.trim() ? value.trim() : null;
+const safeObject = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+const asArray = value => Array.isArray(value) ? value : [];
+const normalizeText = value => String(value ?? "").toLowerCase();
+
+function parseContext(value) {
+  if (value && typeof value === "object") return safeObject(value);
+  if (typeof value === "string") {
+    try { return safeObject(JSON.parse(value)); } catch { return {}; }
+  }
+  return {};
+}
+function extractIpTokens(text) {
+  const candidates = String(text ?? "").match(/[0-9a-fA-F:.]{3,45}/g) ?? [];
+  return [...new Set(candidates.map(normalizeIpAddress).filter(Boolean))];
+}
+function extractIndicators(prompt, eventText) {
+  const source = String(prompt ?? "");
+  const indicators = [];
+  for (const ip of extractIpTokens(source + " " + String(eventText ?? ""))) {
+    indicators.push({ type: "ip", value: ip, isPublic: isPublicIpAddress(ip) });
+  }
+  const urls = source.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  for (const url of urls.slice(0, 5)) indicators.push({ type: "url", value: url.replace(/[),.;]+$/, ""), isPublic: true });
+  const hashes = source.match(/\b(?:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})\b/gi) ?? [];
+  for (const hash of hashes.slice(0, 5)) indicators.push({ type: "hash", value: hash.toLowerCase(), isPublic: true });
+  const domains = source.match(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|pk|uk|dev|app|info|biz|xyz|online|site|cloud)\b/gi) ?? [];
+  for (const domain of domains.slice(0, 5)) {
+    if (!indicators.some(item => item.value.toLowerCase() === domain.toLowerCase())) indicators.push({ type: "domain", value: domain.toLowerCase(), isPublic: true });
+  }
+  const seen = new Set();
+  return indicators.filter(item => {
+    const key = item.type + ":" + item.value.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 10);
+}
+function addMinutes(value, minutes) {
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp + minutes * 60_000).toISOString() : null;
+}
+
+export function extractInvestigationContext(prompt, caseContext) {
+  const parsed = parseContext(caseContext);
+  const incident = safeObject(parsed.incident);
+  const events = asArray(parsed.linkedEvents);
+  const firstEvent = safeObject(events[0]);
+  const eventText = events.map(event => {
+    const item = safeObject(event);
+    return [item.event_type, item.message, item.normalized_json].filter(Boolean).join(" ");
+  }).join(" ").slice(0, 8000);
+  const combined = [prompt, incident.title, incident.description, eventText].filter(Boolean).join(" ");
+  const lowered = normalizeText(combined);
+  const host = stringValue(incident.host) ?? stringValue(firstEvent.host) ?? null;
+  const username = stringValue(incident.username) ?? stringValue(firstEvent.username) ?? null;
+  const sourceIp = normalizeIpAddress(incident.source_ip) ?? normalizeIpAddress(firstEvent.source_ip);
+  const destinationIp = normalizeIpAddress(firstEvent.destination_ip);
+  const eventId = stringValue(firstEvent.event_id);
+  const firstSeen = stringValue(incident.first_seen) ?? stringValue(firstEvent.observed_at);
+  const lastSeen = stringValue(incident.last_seen) ?? stringValue(firstEvent.observed_at) ?? firstSeen;
+  const startTime = firstSeen ? addMinutes(firstSeen, -10) : null;
+  const endTime = lastSeen ? addMinutes(lastSeen, 10) : null;
+  const indicators = extractIndicators(prompt, eventText);
+  for (const value of [sourceIp, destinationIp]) {
+    if (value && !indicators.some(item => item.type === "ip" && item.value === value)) {
+      indicators.unshift({ type: "ip", value, isPublic: isPublicIpAddress(value) });
+    }
+  }
+  const eventTypes = [...new Set(events.map(event => stringValue(safeObject(event).event_type)).filter(Boolean))].slice(0, 10);
+  const auth = /auth|logon|login|password|4624|4625|failed_login|brute.force|spray/.test(lowered);
+  const process = /process|powershell|command.line|script|sysmon|wscript|cscript|mshta|encodedcommand/.test(lowered);
+  const privilege = /privilege|administrator|admin.group|group.membership|4672|4728|4732|4756|4720/.test(lowered);
+  const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp);
+  const malware = /malware|virus|yara|clamav|file.hash|sha256|sha1|md5|ransomware/.test(lowered) || indicators.some(item => item.type === "hash");
+  const source = stringValue(firstEvent.source) ?? stringValue(incident.source);
+  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp) : null;
+  const hypotheses = [];
+  if (auth) {
+    hypotheses.push({ id: "credential_attack", label: "Brute force or password spraying", status: "unassessed", confidence: "low" });
+    hypotheses.push({ id: "account_compromise", label: "Successful unauthorized account access", status: "unassessed", confidence: "low" });
+  }
+  if (process) hypotheses.push({ id: "suspicious_execution", label: "Suspicious script or process execution", status: "unassessed", confidence: "low" });
+  if (privilege) hypotheses.push({ id: "privilege_change", label: "Unauthorized privilege or group change", status: "unassessed", confidence: "low" });
+  if (network) hypotheses.push({ id: "malicious_network", label: "Suspicious external network activity", status: "unassessed", confidence: "low" });
+  if (indicators.length) hypotheses.push({ id: "known_indicator", label: "Indicator has external threat reputation", status: "unassessed", confidence: "low" });
+  if (!hypotheses.length) hypotheses.push({ id: "suspicious_activity", label: "The supplied activity represents a security incident", status: "unassessed", confidence: "low" });
+  return {
+    prompt: String(prompt ?? "").slice(0, 12000),
+    caseId: stringValue(incident.id),
+    caseTitle: stringValue(incident.title),
+    caseDescription: stringValue(incident.description),
+    severity: stringValue(incident.severity) ?? "unknown",
+    host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
+    eventTypes, eventText, indicators, queryContains,
+    categories: { auth, process, privilege, network, malware },
+    hypotheses,
+    originalEventCount: events.length
+  };
+}
+function toolFields(tool) {
+  return new Set(asArray(safeObject(tool.query).fields).map(field => safeObject(field).key).filter(value => typeof value === "string"));
+}
+function makeInput(tool, candidate) {
+  const allowed = toolFields(tool);
+  const input = {};
+  for (const [key, value] of Object.entries(candidate)) {
+    if (allowed.has(key) && value !== null && value !== undefined && value !== "") input[key] = value;
+  }
+  return input;
+}
+function actionKey(tool, input) {
+  return tool + ":" + JSON.stringify(Object.keys(input).sort().reduce((out, key) => { out[key] = input[key]; return out; }, {}));
+}
+function healthAdjustment(tool) {
+  return tool.health === "verified" ? 7 : tool.health === "failed" ? -100 : -7;
+}
+function hostPriority(id, context, state) {
+  let score = 50;
+  if (context.categories.auth) score = id === "windows_security" ? 94 : id === "wazuh" ? 88 : 45;
+  if (context.categories.privilege) score = Math.max(score, id === "windows_security" ? 92 : id === "wazuh" ? 86 : 42);
+  if (context.categories.process) score = Math.max(score, id === "sysmon" ? 95 : id === "windows_security" ? 76 : id === "wazuh" ? 74 : 40);
+  if (context.categories.network) score = Math.max(score, id === "suricata" ? 94 : id === "zeek" ? 90 : id === "wazuh" ? 76 : 40);
+  if (context.categories.malware) score = Math.max(score, id === "clamav" ? 91 : id === "yara" ? 88 : id === "sysmon" ? 72 : 40);
+  if (context.source === "windows_security" && id === "wazuh") score += 8;
+  if (context.source === "wazuh" && id === "windows_security") score += 8;
+  if (state.flags.highRiskIndicator && (id === "suricata" || id === "zeek")) score += 12;
+  if (state.flags.processObserved && id === "sysmon") score += 12;
+  if (state.flags.authEventsFound && (id === "windows_security" || id === "wazuh")) score += 8;
+  return Math.min(100, score);
+}
+
+export function createInvestigationState(context, startedAt = Date.now()) {
+  return {
+    context,
+    startedAt,
+    visited: new Set(),
+    evidence: [],
+    decisionLog: [],
+    hypotheses: context.hypotheses.map(item => ({ ...item, evidence: [] })),
+    flags: { highRiskIndicator: false, processObserved: false, authEventsFound: false, networkEvidenceFound: false },
+    stopReason: null
+  };
+}
+
+export function planNextAction(state, tools) {
+  const context = state.context;
+  const candidates = [];
+  for (const tool of tools) {
+    if (!tool || tool.health === "failed") continue;
+    const id = String(tool.id ?? "");
+    if (["wazuh", "windows_security", "sysmon", "suricata", "zeek", "clamav", "yara"].includes(id)) {
+      const fields = toolFields(tool);
+      const hostInput = makeInput(tool, {
+        limit: 50,
+        host: context.host,
+        username: context.username,
+        eventType: null,
+        eventId: context.eventId && !context.host && !context.username ? context.eventId : null,
+        contains: context.queryContains ?? context.sourceIp ?? context.destinationIp,
+        sinceMinutes: context.startTime ? null : 60,
+        startTime: context.startTime,
+        endTime: context.endTime
+      });
+      if (!Object.keys(hostInput).length) hostInput.limit = fields.has("limit") ? 50 : undefined;
+      if (Object.keys(hostInput).length) {
+        const key = actionKey(id, hostInput);
+        if (!state.visited.has(key)) {
+          const base = hostPriority(id, context, state);
+          const utility = Math.max(0, Math.min(100, base + healthAdjustment(tool) - state.evidence.length));
+          candidates.push({ tool: id, input: hostInput, rationale: "Correlate host/account telemetry around the original incident time using a separate read-only source.", goal: "cross_source_correlation", utility, actionKey: key });
+        }
+      }
+    }
+    if (["virustotal", "abuseipdb", "urlscan"].includes(id)) {
+      for (const indicator of context.indicators) {
+        if (indicator.type === "ip" && !indicator.isPublic) continue;
+        if (id === "abuseipdb" && indicator.type !== "ip") continue;
+        if (id === "urlscan" && !["ip", "domain", "url"].includes(indicator.type)) continue;
+        const input = makeInput(tool, { type: indicator.type, indicator: indicator.value });
+        if (!input.type || !input.indicator) continue;
+        const key = actionKey(id, input);
+        if (state.visited.has(key)) continue;
+        const base = id === "virustotal" ? 86 : id === "abuseipdb" ? 82 : 72;
+        const utility = Math.max(0, Math.min(100, base + healthAdjustment(tool) + (state.flags.highRiskIndicator ? 3 : 0) - state.evidence.length));
+        candidates.push({ tool: id, input, rationale: "Enrich the observed indicator with a configured read-only reputation provider; treat the result as a signal, not proof.", goal: "indicator_enrichment", utility, actionKey: key });
+      }
+    }
+  }
+  candidates.sort((a, b) => b.utility - a.utility || a.tool.localeCompare(b.tool));
+  return candidates[0] ?? null;
+}
+
+function resultRows(result) {
+  if (Array.isArray(result)) return result;
+  const root = safeObject(result);
+  if (Array.isArray(root.data)) return root.data;
+  const nested = safeObject(root.data);
+  if (Array.isArray(nested.data)) return nested.data;
+  if (Array.isArray(safeObject(root.attributes).data)) return safeObject(root.attributes).data;
+  return [];
+}
+function resultCount(result) {
+  const root = safeObject(result);
+  const count = Number(root.count);
+  return Number.isFinite(count) ? count : resultRows(result).length;
+}
+function includesAny(text, patterns) {
+  const value = normalizeText(text);
+  return patterns.some(pattern => value.includes(pattern));
+}
+
+export function reviewToolResult(action, result, error, context) {
+  if (error) return { status: "unverified", summary: "Read-only connector query failed; no evidence was accepted.", supportedFindings: [], gaps: [String(error).slice(0, 240)], contradictions: [], count: 0 };
+  const count = resultCount(result);
+  const rows = resultRows(result);
+  const serialized = JSON.stringify(result ?? null).slice(0, 12000);
+  if (count <= 0 && (!result || serialized === "{}" || serialized === "null")) {
+    return { status: "unverified", summary: "The connector returned no usable records.", supportedFindings: [], gaps: ["No records were returned for the selected query."], contradictions: [], count: 0 };
+  }
+  const isThreat = ["virustotal", "abuseipdb", "urlscan"].includes(action.tool);
+  if (isThreat) {
+    const high = /abuseConfidenceScore["\s:]+(?:7[5-9]|[89]\d|100)/i.test(serialized) || /"malicious"\s*:\s*(?:[5-9]|\d{2,})/i.test(serialized);
+    const suspicious = high || /abuseConfidenceScore["\s:]+(?:2[5-9]|[3-6]\d|7[0-4])/i.test(serialized) || /"suspicious"\s*:\s*[1-9]/i.test(serialized) || /"malicious"\s*:\s*[1-4]/i.test(serialized);
+    return {
+      status: "partial",
+      summary: "External provider returned an indicator result; this is reputation intelligence, not local telemetry or proof of compromise.",
+      supportedFindings: high ? ["Provider returned a high-risk reputation signal for " + action.input.indicator + "."] : suspicious ? ["Provider returned a suspicious reputation signal for " + action.input.indicator + "."] : ["Provider returned indicator metadata for " + action.input.indicator + "."],
+      gaps: ["External reputation does not establish who operated the address or whether the observed activity was malicious in this environment."],
+      contradictions: [],
+      count,
+      threatIntelLevel: high ? "high_risk_signal" : suspicious ? "suspicious_signal" : "no_strong_negative_signal"
+    };
+  }
+  if (!rows.length) {
+    return { status: "partial", summary: "Connector returned a non-empty response, but no row array was available for semantic review.", supportedFindings: [], gaps: ["Response shape does not expose event rows for matching."], contradictions: [], count };
+  }
+  let matches = 0;
+  for (const row of rows) {
+    const item = safeObject(row);
+    const rowText = JSON.stringify(item).toLowerCase();
+    const hostMatch = context.host && normalizeText(item.host) === normalizeText(context.host);
+    const userMatch = context.username && normalizeText(item.username) === normalizeText(context.username);
+    const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowText.includes(String(ip).toLowerCase()));
+    if (hostMatch || userMatch || ipMatch) matches++;
+  }
+  const exact = matches > 0;
+  return {
+    status: exact ? "consistent" : "partial",
+    summary: exact ? matches + " returned event row(s) match the incident host, account or IP context." : "Connector returned events, but exact incident-entity matching was not established.",
+    supportedFindings: exact ? [matches + " returned event row(s) matched one or more original incident entities."] : [],
+    gaps: exact ? ["Source authenticity and the security meaning of each matching event still require analyst validation."] : ["No exact host, account or IP match was found in returned rows."],
+    contradictions: [],
+    count
+  };
+}
+
+export function applyEvidenceToState(state, action, review) {
+  state.visited.add(action.actionKey);
+  state.evidence.push({ tool: action.tool, goal: action.goal, rationale: action.rationale, utility: action.utility, review });
+  const latest = state.evidence[state.evidence.length - 1];
+  const toolId = action.tool;
+  if (toolId === "virustotal" || toolId === "abuseipdb" || toolId === "urlscan") {
+    if (review.threatIntelLevel === "high_risk_signal") state.flags.highRiskIndicator = true;
+    if (review.threatIntelLevel === "suspicious_signal") state.flags.highRiskIndicator = true;
+  }
+  if (["windows_security", "wazuh"].includes(toolId) && review.count > 0 && state.context.categories.auth) state.flags.authEventsFound = true;
+  if (toolId === "sysmon" && review.count > 0) state.flags.processObserved = true;
+  if (["suricata", "zeek"].includes(toolId) && review.count > 0) state.flags.networkEvidenceFound = true;
+  const summary = String(review.summary ?? "");
+  for (const hypothesis of state.hypotheses) {
+    if (review.status === "unverified") continue;
+    if (hypothesis.id === "known_indicator" && review.threatIntelLevel && review.threatIntelLevel !== "no_strong_negative_signal") {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound && includesAny(summary, ["match", "event row"])) {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "suspicious_execution" && toolId === "sysmon" && review.count > 0) {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "malicious_network" && state.flags.networkEvidenceFound) {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    }
+    if (hypothesis.status === "supported" && !hypothesis.evidence.includes(toolId)) hypothesis.evidence.push(toolId);
+  }
+  state.decisionLog.push({ step: state.evidence.length, selectedTool: toolId, utility: action.utility, goal: action.goal, rationale: action.rationale, resultStatus: review.status, resultCount: review.count });
+  return latest;
+}
+
+export function shouldStop(state, limits = {}) {
+  const maxSteps = Number(limits.maxSteps) || 8;
+  const maxDurationMs = Number(limits.maxDurationMs) || 45_000;
+  if (state.evidence.length >= maxSteps) return "max_steps_reached";
+  if (Date.now() - state.startedAt >= maxDurationMs) return "time_budget_reached";
+  return null;
+}
+
+export function deterministicConclusion(state) {
+  const context = state.context;
+  const supported = state.hypotheses.filter(item => item.status === "supported");
+  const pending = state.hypotheses.filter(item => item.status !== "supported");
+  const toolNames = [...new Set(state.evidence.map(item => item.tool))];
+  const lines = [
+    "SentinelX completed a code-driven, read-only investigation. This assessment is a triage aid, not proof of compromise.",
+    "",
+    "Incident context:",
+    "- " + (context.caseTitle || context.prompt.slice(0, 180) || "On-demand security investigation"),
+    "- Host: " + (context.host || "not identified in supplied context"),
+    "- Account: " + (context.username || "not identified in supplied context"),
+    "- Source IP: " + (context.sourceIp || "not identified in supplied context"),
+    "- Read-only queries: " + state.evidence.length + " across " + (toolNames.join(", ") || "no connected tools"),
+    "",
+    "Hypothesis assessment:"
+  ];
+  for (const item of supported) lines.push("- Supported by retrieved signals (not confirmed): " + item.label + (item.evidence.length ? " [" + item.evidence.join(", ") + "]" : ""));
+  for (const item of pending) lines.push("- Not established: " + item.label + ".");
+  lines.push("", "Evidence gaps:");
+  const gaps = [...new Set(state.evidence.flatMap(item => item.review.gaps ?? []))].slice(0, 8);
+  if (!gaps.length) gaps.push("No connected read-only source returned corroborating evidence.");
+  for (const gap of gaps) lines.push("- " + gap);
+  lines.push("", "Recommended next steps:");
+  lines.push("- Validate the matching raw events and affected account/host with the SOC analyst.");
+  lines.push("- Correlate any confirmed indicators with independent telemetry and asset criticality.");
+  lines.push("- Preserve relevant logs and evidence before any response action.");
+  lines.push("- No containment, remediation or configuration change was executed by this agent.");
+  lines.push("", "Stop reason: " + (state.stopReason || "no_remaining_actions") + ".");
+  return lines.join("\n");
+}
