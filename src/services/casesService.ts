@@ -25,7 +25,7 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
   const ruleKey = typeof row.incident_key === 'string' ? row.incident_key.split('|')[1] || row.incident_key : 'detection';
   const firstSeen = String(row.first_seen ?? nowIso());
   const lastSeen = String(row.last_seen ?? firstSeen);
-  const riskScore = Number.isFinite(Number(row.risk_score)) ? Number(row.risk_score) : null;
+  const riskScore = row.risk_score === null || row.risk_score === undefined ? null : Number.isFinite(Number(row.risk_score)) ? Number(row.risk_score) : null;
   const riskLabel = typeof row.risk_label === "string" ? row.risk_label : "";
   return {
     id: String(row.id ?? 'incident-unknown'),
