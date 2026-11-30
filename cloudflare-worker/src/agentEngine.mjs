@@ -268,6 +268,41 @@ function resultCount(result) {
   const rowCount = resultRows(result).length;
   return Number.isFinite(count) ? Math.max(count, rowCount) : rowCount;
 }
+function threatMetadata(tool, result) {
+  const root = safeObject(result);
+  const data = safeObject(root.data);
+  const attributes = tool === "virustotal" ? safeObject(data.attributes) : data;
+  const stats = safeObject(attributes.last_analysis_stats);
+  const results = asArray(root.results);
+  const first = safeObject(results[0]);
+  const page = safeObject(first.page);
+  const verdict = safeObject(safeObject(first.verdicts).overall);
+  const numericValue = value => {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  };
+  const stringValueSafe = value => typeof value === "string" && value.trim() ? value.trim().slice(0, 180) : null;
+  return {
+    country: stringValueSafe(attributes.country ?? attributes.countryCode ?? page.country),
+    asn: numericValue(attributes.asn ?? page.asn),
+    networkOwner: stringValueSafe(attributes.as_owner ?? attributes.isp ?? page.asnname),
+    network: stringValueSafe(attributes.network),
+    domain: stringValueSafe(attributes.domain),
+    usageType: stringValueSafe(attributes.usageType),
+    reputation: numericValue(attributes.reputation),
+    abuseConfidenceScore: numericValue(attributes.abuseConfidenceScore),
+    totalReports: numericValue(attributes.totalReports),
+    distinctReporters: numericValue(attributes.numDistinctUsers),
+    maliciousCount: numericValue(stats.malicious) ?? 0,
+    suspiciousCount: numericValue(stats.suspicious) ?? 0,
+    lastAnalysisAt: stringValueSafe(attributes.lastAnalysisAt ?? attributes.last_analysis_date),
+    lastReportedAt: stringValueSafe(attributes.lastReportedAt),
+    urlscanMalicious: verdict.malicious === true,
+    urlscanScore: numericValue(verdict.score),
+    urlscanResultCount: results.length
+  };
+}
+
 export function reviewToolResult(action, result, error, context) {
   if (error) return { status: "unverified", summary: "Read-only connector query failed; no evidence was accepted.", supportedFindings: [], gaps: [String(error).slice(0, 240)], contradictions: [], count: 0 };
   const count = resultCount(result);
@@ -276,16 +311,27 @@ export function reviewToolResult(action, result, error, context) {
   const isThreat = ["virustotal", "abuseipdb", "urlscan"].includes(action.tool);
   if (isThreat) {
     if (!result || serialized === "{}" || serialized === "null") return { status: "unverified", summary: "The provider returned no usable indicator record.", supportedFindings: [], gaps: ["No provider result was returned for the selected indicator."], contradictions: [], count: 0 };
-    const high = /abuseConfidenceScore["\s:]+(?:7[5-9]|[89]\d|100)/i.test(serialized) || /"malicious"\s*:\s*(?:[5-9]|\d{2,})/i.test(serialized);
-    const suspicious = high || /abuseConfidenceScore["\s:]+(?:2[5-9]|[3-6]\d|7[0-4])/i.test(serialized) || /"suspicious"\s*:\s*[1-9]/i.test(serialized) || /"malicious"\s*:\s*[1-4]/i.test(serialized);
+    const metadata = threatMetadata(action.tool, result);
+    const high = (metadata.abuseConfidenceScore ?? 0) >= 75 || metadata.maliciousCount >= 5 || metadata.urlscanMalicious || (metadata.urlscanScore ?? 0) >= 85;
+    const suspicious = high || (metadata.abuseConfidenceScore ?? 0) >= 25 || metadata.maliciousCount > 0 || metadata.suspiciousCount > 0 || (metadata.urlscanScore ?? 0) >= 50;
+    const level = high ? "high_risk_signal" : suspicious ? "suspicious_signal" : "no_strong_negative_signal";
+    const details = [
+      metadata.country ? "Provider country: " + metadata.country + " (IP registration/geolocation estimate, not precise attacker location)." : "",
+      metadata.networkOwner ? "Network owner/ISP: " + metadata.networkOwner + "." : "",
+      metadata.asn !== null ? "ASN: AS" + metadata.asn + "." : "",
+      metadata.abuseConfidenceScore !== null ? "AbuseIPDB confidence: " + metadata.abuseConfidenceScore + "/100; reports: " + (metadata.totalReports ?? "not supplied") + "." : "",
+      metadata.maliciousCount || metadata.suspiciousCount ? "VirusTotal detections: " + metadata.maliciousCount + " malicious, " + metadata.suspiciousCount + " suspicious." : "",
+      metadata.urlscanResultCount ? "URLScan matching results: " + metadata.urlscanResultCount + "." : ""
+    ].filter(Boolean);
     return {
       status: "partial",
-      summary: "External provider returned an indicator result; this is reputation intelligence, not local telemetry or proof of compromise.",
-      supportedFindings: high ? ["Provider returned a high-risk reputation signal for " + action.input.indicator + "."] : suspicious ? ["Provider returned a suspicious reputation signal for " + action.input.indicator + "."] : ["Provider returned indicator metadata for " + action.input.indicator + "."],
-      gaps: ["External reputation does not establish who operated the address or whether the observed activity was malicious in this environment."],
+      summary: "External provider returned reputation metadata; this is not local telemetry or proof of compromise.",
+      supportedFindings: [high ? "Provider returned a high-risk reputation signal for " + action.input.indicator + "." : suspicious ? "Provider returned a suspicious reputation signal for " + action.input.indicator + "." : "Provider returned indicator metadata for " + action.input.indicator + ".", ...details],
+      gaps: ["External reputation does not establish who operated the address or the precise physical location of a person.", "Provider coverage and freshness may be incomplete."],
       contradictions: [],
-      count,
-      threatIntelLevel: high ? "high_risk_signal" : suspicious ? "suspicious_signal" : "no_strong_negative_signal"
+      count: Math.max(count, metadata.urlscanResultCount),
+      threatIntelLevel: level,
+      metadata
     };
   }
   if (count <= 0 || !rows.length) {
