@@ -50,6 +50,17 @@ type AgentResult = {
   generatedAt: string;
 };
 
+type SavedAgentRun = {
+  runId: string;
+  caseId?: string | null;
+  generatedAt: string;
+  conclusion: string;
+  toolCalls: number;
+  provider?: string;
+  model?: string;
+  evidenceAssessment?: { consistent: number; partial: number; unverified: number; method: string };
+};
+
 const AGENT_NAME = "SentinelX Autonomous SOC Agent v2";
 
 export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
