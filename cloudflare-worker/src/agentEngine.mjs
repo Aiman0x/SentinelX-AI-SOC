@@ -146,8 +146,12 @@ function hostPriority(id, context, state) {
   if (context.categories.process) score = Math.max(score, id === "sysmon" ? 95 : id === "windows_security" ? 76 : id === "wazuh" ? 74 : 40);
   if (context.categories.network) score = Math.max(score, id === "suricata" ? 94 : id === "zeek" ? 90 : id === "wazuh" ? 76 : 40);
   if (context.categories.malware) score = Math.max(score, id === "clamav" ? 91 : id === "yara" ? 88 : id === "sysmon" ? 72 : 40);
+  if (context.source && context.source === id) score -= 12;
+  if (context.source && context.source !== id && ["wazuh", "windows_security", "sysmon", "suricata", "zeek"].includes(id)) score += 5;
   if (context.source === "windows_security" && id === "wazuh") score += 8;
   if (context.source === "wazuh" && id === "windows_security") score += 8;
+  if (context.source === "suricata" && id === "zeek") score += 8;
+  if (context.source === "zeek" && id === "suricata") score += 8;
   if (state.flags.highRiskIndicator && (id === "suricata" || id === "zeek")) score += 12;
   if (state.flags.processObserved && id === "sysmon") score += 12;
   if (state.flags.authEventsFound && (id === "windows_security" || id === "wazuh")) score += 8;
