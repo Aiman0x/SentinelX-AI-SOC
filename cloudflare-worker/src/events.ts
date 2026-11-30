@@ -1,6 +1,7 @@
 import { currentUser } from "./auth";
 import { evaluateSecurityEvent } from "./detections";
 import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
+import { eventRetryDelay } from "./orchestration.mjs";
 
 export type NormalizedSecurityEvent = {
   organizationId: string; collectorId: string | null; eventId: string; dedupKey: string;
@@ -192,7 +193,7 @@ export async function consumeEventBatch(batch:MessageBatch<NormalizedSecurityEve
    }
   }catch(error){
    console.error("SentinelX event pipeline delivery failed",{messageId:message.id,attempts:message.attempts,error:error instanceof Error?error.message:String(error)});
-   message.retry({delaySeconds:Math.min(300,30*Math.max(1,message.attempts))});
+   message.retry({delaySeconds:eventRetryDelay(message.attempts)});
   }
  }
 }
