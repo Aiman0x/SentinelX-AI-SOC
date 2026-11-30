@@ -7,6 +7,7 @@ import { getIntegrations, loadIntegrations } from '../services/integrationsServi
 import { useData } from '../hooks/useData';
 import { isDemoMode, isBackendConfigured } from '../services/apiClient';
 import { IntegrationHealth } from '../components/dashboard/IntegrationHealth';
+import { AgentActivityPanel } from '../components/dashboard/AgentActivityPanel';
 import { RecentAlerts } from '../components/dashboard/RecentAlerts';
 import { SecurityTrendChart } from '../components/dashboard/SecurityTrendChart';
 import { SeverityChart } from '../components/dashboard/SeverityChart';
@@ -44,7 +45,7 @@ export default function Overview() {
       </div>
 
       <div className="mt-4"><RecentAlerts /></div>
-      <div className="mt-4"><IntegrationHealth /></div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-2"><IntegrationHealth /><AgentActivityPanel /></div>
     </>
   );
 }
