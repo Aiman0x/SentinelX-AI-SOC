@@ -160,7 +160,9 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
             {result.steps.map(step => (
               <details key={step.step} className="rounded border border-sx-line p-2">
                 <summary className="cursor-pointer text-xs">{step.step}. {step.tool} — {step.rationale} · {step.verification?.status || "unverified"} · {step.attempts || 1} attempt(s)</summary>
+                {step.utility !== undefined && <p className="mt-1 text-[10px] text-sx-mute">Utility {step.utility}/100 · Information gain {step.utilityBreakdown?.informationGain ?? "—"} · Risk reduction {step.utilityBreakdown?.riskReduction ?? "—"} · Uncertainty reduction {step.utilityBreakdown?.uncertaintyReduction ?? "—"} · Cost {step.utilityBreakdown?.cost ?? "—"}</p>}
                 <p className="mt-2 text-[10px] text-sx-mute">{step.verification?.summary || "No evidence review returned."}</p>
+                {step.verification?.metadata && <div className="mt-2 rounded bg-sx-panel p-2 text-[10px]"><span className="font-semibold">Indicator context:</span> {Object.entries(step.verification.metadata).filter(([,value]) => value !== null && value !== undefined && typeof value !== "object").map(([key,value]) => key + ": " + String(value)).join(" · ")}</div>}
                 {step.verification?.supportedFindings?.length ? <p className="mt-1 text-[10px]">Supported: {step.verification.supportedFindings.join("; ")}</p> : null}
                 {step.verification?.gaps?.length ? <p className="mt-1 text-[10px] text-sx-warn">Gaps: {step.verification.gaps.join("; ")}</p> : null}
                 {step.verification?.contradictions?.length ? <p className="mt-1 text-[10px] text-sx-red">Contradictions: {step.verification.contradictions.join("; ")}</p> : null}
