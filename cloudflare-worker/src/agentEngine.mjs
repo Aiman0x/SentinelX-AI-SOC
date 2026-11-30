@@ -54,6 +54,17 @@ function addMinutes(value, minutes) {
   return Number.isFinite(timestamp) ? new Date(timestamp + minutes * 60_000).toISOString() : null;
 }
 
+function normalizeSourceName(value) {
+  const raw = stringValue(value);
+  const sourceText = normalizeText(raw);
+  if (sourceText.includes("windows")) return "windows_security";
+  if (sourceText.includes("wazuh")) return "wazuh";
+  if (sourceText.includes("sysmon")) return "sysmon";
+  if (sourceText.includes("suricata")) return "suricata";
+  if (sourceText.includes("zeek")) return "zeek";
+  return raw ?? "case_linked_event";
+}
+
 export function extractInvestigationContext(prompt, caseContext) {
   const parsed = parseContext(caseContext);
   const incident = safeObject(parsed.incident);
@@ -91,14 +102,35 @@ export function extractInvestigationContext(prompt, caseContext) {
   const privilege = /privilege|administrator|admin.group|group.membership|4672|4728|4732|4756|4720/.test(lowered);
   const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp);
   const malware = /malware|virus|yara|clamav|file.hash|sha256|sha1|md5|ransomware/.test(lowered) || indicators.some(item => item.type === "hash");
-  const sourceRaw = stringValue(firstEvent.source) ?? stringValue(incident.source) ?? stringValue(parsed.source);
-  const sourceText = normalizeText(sourceRaw);
-  const source = sourceText.includes("windows") ? "windows_security"
-    : sourceText.includes("wazuh") ? "wazuh"
-    : sourceText.includes("sysmon") ? "sysmon"
-    : sourceText.includes("suricata") ? "suricata"
-    : sourceText.includes("zeek") ? "zeek" : sourceRaw;
+  const source = normalizeSourceName(firstEvent.source ?? incident.source ?? parsed.source);
   const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp ?? indicators.find(item => item.type === "ip")?.value ?? null) : null;
+  const initialEvents = events.slice(0, 10).map(event => {
+    const item = safeObject(event);
+    let normalized = {};
+    try { normalized = typeof item.normalized_json === "string" ? safeObject(JSON.parse(item.normalized_json)) : safeObject(item.normalized_json); } catch { normalized = {}; }
+    const eventType = stringValue(item.event_type) ?? stringValue(item.type) ?? "unknown";
+    const sourceName = normalizeSourceName(item.source);
+    const eventSignalText = normalizeText([eventType, item.message, item.normalized_json].filter(Boolean).join(" "));
+    const categories = [];
+    if (/fail|4625|failed_login/.test(eventSignalText)) categories.push("auth_failure");
+    if (/success|4624|successful_login/.test(eventSignalText)) categories.push("auth_success");
+    if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventSignalText)) categories.push("suspicious_execution");
+    if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventSignalText)) categories.push("privilege_change");
+    if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventSignalText)) categories.push("malware_finding");
+    if (["suricata", "zeek"].includes(sourceName) || item.source_ip || item.destination_ip) categories.push("network_activity");
+    const timeValue = item.observed_at ?? item.timestamp ?? item.time;
+    const time = Number.isFinite(eventTimestamp(timeValue)) ? new Date(eventTimestamp(timeValue)).toISOString() : null;
+    return {
+      time, source: sourceName, eventType, eventId: stringValue(item.event_id ?? item.eventId),
+      host: stringValue(item.host ?? normalized.host), username: stringValue(item.username ?? normalized.username),
+      sourceIp: normalizeIpAddress(item.source_ip ?? normalized.source_ip),
+      destinationIp: normalizeIpAddress(item.destination_ip ?? normalized.destination_ip),
+      process: stringValue(normalized.process_name ?? normalized.processName ?? normalized.process),
+      parentProcess: stringValue(normalized.parent_process_name ?? normalized.parentProcessName ?? normalized.parent_process),
+      finding: stringValue(normalized.signature ?? normalized.ruleName ?? normalized.finding),
+      categories, verified: false, verificationNote: "Original case-linked event; independent corroboration not yet established."
+    };
+  });
   const hypotheses = [];
   if (auth) {
     hypotheses.push({ id: "credential_attack", label: "Brute force or password spraying", status: "unassessed", confidence: "low" });
@@ -120,7 +152,7 @@ export function extractInvestigationContext(prompt, caseContext) {
     riskLabel: stringValue(incident.risk_label) ?? stringValue(parsed.riskLabel),
     ruleKey: stringValue(incident.rule_key) ?? stringValue(parsed.ruleKey),
     host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
-    eventTypes, eventText, indicators, queryContains,
+    eventTypes, eventText, indicators, queryContains, initialEvents,
     cachedThreatIntel: asArray(parsed.cachedThreatIntelligence).filter(item => {
       const payload = safeObject(item);
       const expiresAt = typeof payload.expiresAt === "string" ? Date.parse(payload.expiresAt) : Number.NaN;
