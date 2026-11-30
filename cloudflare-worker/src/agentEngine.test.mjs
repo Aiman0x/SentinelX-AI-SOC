@@ -132,6 +132,21 @@ test("supports malware hypothesis only when matched telemetry contains a malware
   assert.equal(state.hypotheses.find(item => item.id === "malware_artifact").status, "supported");
 });
 
+test("keeps original case events visible but uncorroborated until a connector matches them", () => {
+  const context = extractInvestigationContext("Investigate failed login sequence on host WS-01", JSON.stringify({
+    linkedEvents: [
+      { source: "Windows Security", event_id: "original-fail", event_type: "windows_failed_login", observed_at: "2026-11-30T07:00:00Z", host: "WS-01", username: "alice" },
+      { source: "Windows Security", event_id: "original-success", event_type: "windows_successful_login", observed_at: "2026-11-30T07:01:00Z", host: "WS-01", username: "alice" }
+    ]
+  }));
+  const state = createInvestigationState(context);
+  assert.equal(state.timeline.length, 2);
+  assert.equal(state.timeline[0].verified, false);
+  assert.equal(state.attackChain.length, 0);
+  assert.equal(state.rootCause.timelineEvents, 0);
+  assert.equal(state.hypotheses.find(item => item.id === "account_compromise").status, "unassessed");
+});
+
 test("builds a chronological authentication attack chain and qualified root cause", () => {
   const context = extractInvestigationContext("Investigate failed login sequence on host WS-01", JSON.stringify({ incident: { host: "WS-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
   const state = createInvestigationState(context);
