@@ -200,7 +200,7 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  const evidenceTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM evidence_records WHERE org_id=? AND incident_id=?").bind(e.org_id,incident.id).first<{n:number}>();
  const eventCount=Number(totals?.event_count||1);
  const sourceCount=Number(totals?.source_count||1);
- const confidence=Math.min(99,rule.confidence+Math.min(8,Math.max(0,eventCount-1)*2)+(sourceCount>1?5:0));
+ const confidence=Math.max(0,Math.min(100,rule.confidence));
  const threatIntelLevel=intelContext?.level??"none";
  const threatIntelSummary=intelContext?.summary??[];
  const risk=calculateIncidentRisk({severity:incident.severity,confidence:Math.max(Number(incident.confidence||0),confidence),eventCount,sourceCount,threatIntelLevel});
