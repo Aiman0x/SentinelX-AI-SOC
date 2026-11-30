@@ -271,11 +271,9 @@ export function reviewToolResult(action, result, error, context) {
   const count = resultCount(result);
   const rows = resultRows(result);
   const serialized = JSON.stringify(result ?? null).slice(0, 12000);
-  if (count <= 0 && (!result || serialized === "{}" || serialized === "null")) {
-    return { status: "unverified", summary: "The connector returned no usable records.", supportedFindings: [], gaps: ["No records were returned for the selected query."], contradictions: [], count: 0 };
-  }
   const isThreat = ["virustotal", "abuseipdb", "urlscan"].includes(action.tool);
   if (isThreat) {
+    if (!result || serialized === "{}" || serialized === "null") return { status: "unverified", summary: "The provider returned no usable indicator record.", supportedFindings: [], gaps: ["No provider result was returned for the selected indicator."], contradictions: [], count: 0 };
     const high = /abuseConfidenceScore["\s:]+(?:7[5-9]|[89]\d|100)/i.test(serialized) || /"malicious"\s*:\s*(?:[5-9]|\d{2,})/i.test(serialized);
     const suspicious = high || /abuseConfidenceScore["\s:]+(?:2[5-9]|[3-6]\d|7[0-4])/i.test(serialized) || /"suspicious"\s*:\s*[1-9]/i.test(serialized) || /"malicious"\s*:\s*[1-4]/i.test(serialized);
     return {
@@ -288,8 +286,8 @@ export function reviewToolResult(action, result, error, context) {
       threatIntelLevel: high ? "high_risk_signal" : suspicious ? "suspicious_signal" : "no_strong_negative_signal"
     };
   }
-  if (!rows.length) {
-    return { status: "partial", summary: "Connector returned a non-empty response, but no row array was available for semantic review.", supportedFindings: [], gaps: ["Response shape does not expose event rows for matching."], contradictions: [], count };
+  if (count <= 0 || !rows.length) {
+    return { status: "unverified", summary: "The connector returned no event rows for the selected query.", supportedFindings: [], gaps: ["No event records were returned for the selected query."], contradictions: [], count };
   }
   let matches = 0;
   let entityMatches = 0;
