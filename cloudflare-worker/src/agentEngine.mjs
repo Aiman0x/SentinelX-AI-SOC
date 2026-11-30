@@ -378,7 +378,7 @@ export function reviewToolResult(action, result, error, context) {
         continue;
       }
       matches++;
-      const eventText = normalizeText([item.event_type, item.eventType, item.type, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.process, item.command_line, item.commandLine].filter(Boolean).join(" "));
+      const eventText = normalizeText([item.event_type, item.eventType, item.type, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.process, item.parentProcess, item.command_line, item.commandLine, item.finding, item.filePath, item.fileHash].filter(Boolean).join(" "));
       if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
       if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
       if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
