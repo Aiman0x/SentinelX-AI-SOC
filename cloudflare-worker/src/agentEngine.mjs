@@ -309,7 +309,7 @@ export function reviewToolResult(action, result, error, context) {
     const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowIps.includes(ip));
     if (hostMatch || userMatch || ipMatch) {
       entityMatches++;
-      const timeValue = item.observed_at ?? item.timestamp ?? item.time;
+      const timeValue = item.observed_at ?? item.observedAt ?? item.timestamp ?? item.time;
       const eventTime = typeof timeValue === "number" ? timeValue : typeof timeValue === "string" ? Date.parse(timeValue) : Number.NaN;
       const windowStart = context.startTime ? Date.parse(context.startTime) : Number.NaN;
       const windowEnd = context.endTime ? Date.parse(context.endTime) : Number.NaN;
@@ -320,7 +320,7 @@ export function reviewToolResult(action, result, error, context) {
         continue;
       }
       matches++;
-      const eventText = normalizeText([item.event_type, item.message, item.event_id, item.process_name, item.command_line].filter(Boolean).join(" "));
+      const eventText = normalizeText([item.event_type, item.eventType, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.command_line, item.commandLine].filter(Boolean).join(" "));
       if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
       if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
       if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
