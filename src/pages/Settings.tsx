@@ -63,7 +63,7 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Preferences are stored in this browser only." demo={false} />
+      <PageHeader title="Settings" subtitle="Application preferences stay in this browser; shared provider credentials are encrypted server-side." demo={false} />
       <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
         <nav aria-label="Settings sections" className="panel h-fit p-2">
           {sections.map((s) => (
