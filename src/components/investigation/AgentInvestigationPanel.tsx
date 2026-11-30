@@ -1,16 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, apiPost, isBackendConfigured } from "../../services/apiClient";
 
+type AgentVerification = {
+  status: "consistent" | "partial" | "unverified";
+  summary: string;
+  supportedFindings: string[];
+  gaps: string[];
+  contradictions: string[];
+  metadata?: Record<string, unknown>;
+  threatIntelLevel?: string;
+  count?: number;
+};
+type AgentStep = {
+  step: number;
+  tool: string;
+  rationale: string;
+  result: unknown;
+  attempts?: number;
+  utility?: number;
+  utilityBreakdown?: Record<string, number>;
+  verification?: AgentVerification;
+};
 type AgentResult = {
   agent: string;
+  engineMode?: string;
   plan: string[];
-  steps: { step: number; tool: string; rationale: string; result: unknown; attempts?: number; verification?: { status: "consistent" | "partial" | "unverified"; summary: string; supportedFindings: string[]; gaps: string[]; contradictions: string[] } }[];
+  hypotheses?: { id: string; label: string; status: string; confidence: string; evidence?: string[] }[];
+  decisionLog?: Record<string, unknown>[];
+  steps: AgentStep[];
   conclusion: string;
+  llmExplanation?: string;
+  llmExplanationUsed?: boolean;
+  llmExplanationIssue?: string;
   provider: string;
   model: string;
   toolCalls: number;
   maxSteps: number;
   accessMode: string;
+  stopReason?: string;
+  persisted?: boolean;
+  persistenceIssue?: string;
   estimatedInputTokens?: number;
   inputTokenBudget?: number;
   inputTruncated?: boolean;
@@ -21,18 +50,7 @@ type AgentResult = {
   generatedAt: string;
 };
 
-type SavedAgentRun = {
-  runId: string;
-  caseId?: string | null;
-  generatedAt: string;
-  conclusion: string;
-  toolCalls: number;
-  provider?: string;
-  model?: string;
-  evidenceAssessment?: { consistent: number; partial: number; unverified: number; method: string };
-};
-
-const AGENT_NAME = "SentinelX SOC Investigator v1";
+const AGENT_NAME = "SentinelX Autonomous SOC Agent v2";
 
 export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
   const [prompt, setPrompt] = useState(caseId ? "Investigate this case using the original event evidence and connected read-only security tools. Verify the source event, correlate relevant host/account activity around the event time, distinguish historical AI conclusions from newly collected evidence, and report observed facts, hypotheses, confidence, evidence gaps, contradictions and defensive next steps. Do not execute response actions." : "");
@@ -97,7 +115,7 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
     </label>
     <div className="flex flex-wrap items-end gap-3">
       <button className="btn btn-primary btn-sm" onClick={run} disabled={!isBackendConfigured||busy||!prompt.trim()}>{busy ? "Investigating…" : "Run agent investigation"}</button>
-      <span className="text-[10px] text-sx-mute">Case-specific investigations auto-start · Fixed agent/model · Read-only · 5 connector attempts · 1 controlled retry</span>
+      <span className="text-[10px] text-sx-mute">Case investigations auto-start · Code-first utility planner · Optional LLM explanation · Up to 8 read-only tool calls · 1 retry</span>
     </div>
     {caseId && history.length > 0 && <div className="space-y-2 border-t border-sx-line pt-3">
       <h3 className="label">Saved investigation history ({history.length})</h3>
