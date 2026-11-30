@@ -24,7 +24,7 @@ export function IncidentFeedback({ incidentId }: { incidentId: string }) {
 
   const reload = async () => {
     const [result, metrics] = await Promise.all([
-      apiGet<{ data?: Feedback[]; mine?: Feedback | null }>(`/api/incidents/${encodeURIComponent(incidentId)}/feedback`),
+      apiGet<{ data?: Feedback[]; mine?: Feedback | null; ruleKey?: string }>(`/api/incidents/${encodeURIComponent(incidentId)}/feedback`),
       apiGet<{ data?: RuleMetric[] }>("/api/detections/feedback/summary"),
     ]);
     const items = result.data ?? [];
@@ -33,7 +33,7 @@ export function IncidentFeedback({ incidentId }: { incidentId: string }) {
       setDisposition(result.mine.disposition);
       setNotes(result.mine.notes || "");
     }
-    const ruleKey = items[0] ? (metrics.data ?? []).find(item => item.rule_key === (items[0] as any).rule_key)?.rule_key : undefined;
+    const ruleKey = result.ruleKey;
     setMetric(ruleKey ? (metrics.data ?? []).find(item => item.rule_key === ruleKey) ?? null : null);
     setLoaded(true);
   };
@@ -42,14 +42,14 @@ export function IncidentFeedback({ incidentId }: { incidentId: string }) {
     if (!isBackendConfigured) return;
     let active = true;
     Promise.all([
-      apiGet<{ data?: Feedback[]; mine?: Feedback | null }>(`/api/incidents/${encodeURIComponent(incidentId)}/feedback`),
+      apiGet<{ data?: Feedback[]; mine?: Feedback | null; ruleKey?: string }>(`/api/incidents/${encodeURIComponent(incidentId)}/feedback`),
       apiGet<{ data?: RuleMetric[] }>("/api/detections/feedback/summary"),
     ]).then(([result, metrics]) => {
       if (!active) return;
       const items = result.data ?? [];
       setFeedback(items);
       if (result.mine) { setDisposition(result.mine.disposition); setNotes(result.mine.notes || ""); }
-      const matched = items[0] ? (metrics.data ?? []).find(item => item.rule_key === (items[0] as any).rule_key) : undefined;
+      const matched = result.ruleKey ? (metrics.data ?? []).find(item => item.rule_key === result.ruleKey) : undefined;
       setMetric(matched ?? null);
       setLoaded(true);
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Could not load analyst feedback."); });
