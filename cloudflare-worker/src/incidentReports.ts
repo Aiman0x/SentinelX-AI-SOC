@@ -1,4 +1,5 @@
 import { currentUser } from "./auth";
+import { renderIncidentReportHtml } from "./incidentReportHtml.mjs";
 
 type Env = { DB: D1Database };
 type Actor = { id: string; organization_id: string; role: string };
@@ -34,13 +35,16 @@ export async function handleIncidentReportRoute(request: Request, env: Env, path
   ).bind(actor.organization_id, match[1]).first<Incident>();
   if (!incident) return json({ error: "Incident not found in this workspace." }, 404);
 
-  const [eventRows, evidenceRows] = await Promise.all([
+  const [eventRows, evidenceRows, agentRow] = await Promise.all([
     env.DB.prepare(
       "SELECT e.event_id,e.source,e.event_type,e.severity,e.observed_at,e.host,e.username,e.source_ip,e.message FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id AND e.org_id=ie.org_id WHERE ie.org_id=? AND ie.incident_id=? ORDER BY e.observed_at ASC LIMIT 100"
     ).bind(actor.organization_id, incident.id).all<EventRow>(),
     env.DB.prepare(
       "SELECT id,rule_key,evidence_type,captured_at,sha256,payload_json FROM evidence_records WHERE org_id=? AND incident_id=? ORDER BY captured_at ASC LIMIT 200"
-    ).bind(actor.organization_id, incident.id).all<EvidenceRow>()
+    ).bind(actor.organization_id, incident.id).all<EvidenceRow>(),
+    env.DB.prepare(
+      "SELECT payload_json FROM soc_records WHERE org_id=? AND entity_type='agent_investigation' AND source_table='ai_agent_runs' AND case_id=? ORDER BY created_at DESC LIMIT 1"
+    ).bind(actor.organization_id, incident.id).first<{payload_json:string}>()
   ]);
 
   const evidenceChecks = await Promise.all(evidenceRows.results.map(async item => ({
@@ -49,6 +53,7 @@ export async function handleIncidentReportRoute(request: Request, env: Env, path
     verified: await sha256(item.payload_json) === item.sha256
   })));
   const verified = evidenceChecks.filter(x => x.verified).length;
+  const agentRun = agentRow ? parse<Record<string, any>>(agentRow.payload_json, {}) : null;
   const detection = parse<Record<string, unknown>>(incident.detection_json, {});
   const mitre = parse<Array<{ id?: string; name?: string }>>(incident.mitre_json, []);
   const events = eventRows.results;
@@ -66,7 +71,12 @@ export async function handleIncidentReportRoute(request: Request, env: Env, path
     verified !== evidenceChecks.length ? "One or more evidence snapshots failed integrity verification." : "",
     "Rule-based detection is a candidate finding; authorization and business context still require analyst validation."
   ].filter(Boolean);
+  if (agentRun?.conclusion) gaps.push("The saved agent assessment is limited to its retrieved evidence; review the agent timeline corroboration markers and caveats.");
   const generatedAt = new Date().toISOString();
+  const reportId = crypto.randomUUID();
+  const html = renderIncidentReportHtml({
+    reportId, incident, generatedAt, detection, mitre, events, evidence: evidenceChecks, gaps, agentRun, verifiedEvidenceCount: verified
+  });
   const markdown = [
     "# SentinelX — Detection Incident Report",
     "",
@@ -108,13 +118,16 @@ export async function handleIncidentReportRoute(request: Request, env: Env, path
     "- Validate the source event records and timestamps against the originating Windows or security platform.",
     "- Preserve the linked evidence snapshots and record analyst findings before any containment decision.",
     "",
-    "**Response status:** No blocking, isolation, account changes or other remediation was executed by this report."
+    "**Response status:** No blocking, isolation, account changes or other remediation was executed by this report.",
+    "",
+    "## Autonomous investigation assessment",
+    agentRun?.conclusion ? clean(agentRun.conclusion, 5000) : "- No saved agent investigation was linked to this incident.",
+    agentRun?.rootCause?.summary ? "**Root-cause assessment (" + clean(agentRun.rootCause.confidence) + " confidence):** " + clean(agentRun.rootCause.summary, 2000) : "- No saved root-cause assessment is attached."
   ].join("\n");
 
-  const reportId = crypto.randomUUID();
   const payload = JSON.stringify({
     reportId, reportType: "detection_incident", incidentId: incident.id,
-    title: "Detection report: " + incident.title, markdown, generatedAt,
+    title: "Detection report: " + incident.title, markdown, html, generatedAt,
     eventCount: events.length, evidenceCount: evidenceChecks.length,
     verifiedEvidenceCount: verified, evidenceChecks, reportMode: "rule_based_not_llm"
   });
@@ -126,6 +139,6 @@ export async function handleIncidentReportRoute(request: Request, env: Env, path
   ).bind(crypto.randomUUID(), actor.organization_id, actor.id, "Human Analyst", "detection_report_generated", incident.id,
     JSON.stringify({ reportId, eventCount: events.length, evidenceCount: evidenceChecks.length, verifiedEvidenceCount: verified }), "Success").run();
 
-  return json({ reportId, incidentId: incident.id, markdown, eventCount: events.length,
+  return json({ reportId, incidentId: incident.id, markdown, html, eventCount: events.length,
     evidenceCount: evidenceChecks.length, verifiedEvidenceCount: verified, generatedAt }, 201);
 }
