@@ -147,8 +147,11 @@ async function loadThreatIntelContext(env:Env,e:EventRow):Promise<IntelContext>{
  }
  const indicators=Array.from(indicatorSet).slice(0,2);
  if(!indicators.length)return {level:"none",summary:[]};
- const intelRows=await env.DB.prepare("SELECT source_record_id,payload_json FROM soc_records WHERE org_id=? AND entity_type='threat_intel_enrichment' AND source_table='indicator_cache' AND source_record_id IN ("+indicators.map(()=>"?").join(",")+")")
-  .bind(e.org_id,...indicators).all<{source_record_id:string;payload_json:string}>();
+ let intelRows:{results:Array<{source_record_id:string;payload_json:string}>};
+ try{
+  intelRows=await env.DB.prepare("SELECT source_record_id,payload_json FROM soc_records WHERE org_id=? AND entity_type='threat_intel_enrichment' AND source_table='indicator_cache' AND source_record_id IN ("+indicators.map(()=>"?").join(",")+")")
+   .bind(e.org_id,...indicators).all<{source_record_id:string;payload_json:string}>();
+ }catch{return {level:"none",summary:[]};}
  const levels:string[]=[];
  const summary:Array<Record<string,unknown>>=[];
  for(const row of intelRows.results){
