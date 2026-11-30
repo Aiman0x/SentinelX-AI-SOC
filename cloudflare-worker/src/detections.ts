@@ -2,6 +2,7 @@ import { currentUser } from "./auth";
 import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 import { calculateIncidentRisk } from "./riskScoring.mjs";
 import { isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
+import { buildRuleFeedbackMetric, normalizeFeedbackDisposition } from "./feedbackMetrics.mjs";
 
 type Severity = "critical"|"high"|"medium"|"low"|"info";
 type Env = { DB:D1Database };
@@ -243,11 +244,7 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
    "WITH per_incident AS (SELECT rule_key,incident_id,MAX(CASE WHEN disposition='TRUE_POSITIVE' THEN 1 ELSE 0 END) tp,MAX(CASE WHEN disposition='FALSE_POSITIVE' THEN 1 ELSE 0 END) fp,MAX(CASE WHEN disposition='BENIGN_EXPECTED' THEN 1 ELSE 0 END) benign,MAX(CASE WHEN disposition='NEEDS_MORE_DATA' THEN 1 ELSE 0 END) needs FROM incident_feedback WHERE org_id=? GROUP BY rule_key,incident_id) " +
    "SELECT rule_key,COUNT(*) labeled_incidents,SUM(CASE WHEN tp=1 AND fp=0 THEN 1 ELSE 0 END) true_positive,SUM(CASE WHEN fp=1 AND tp=0 THEN 1 ELSE 0 END) false_positive,SUM(CASE WHEN tp=1 AND fp=1 THEN 1 ELSE 0 END) conflicting,SUM(benign) benign_expected,SUM(needs) needs_more_data FROM per_incident GROUP BY rule_key ORDER BY labeled_incidents DESC,rule_key"
   ).bind(org).all<Record<string,unknown>>();
-  const data=rows.results.map(row=>{
-   const tp=Number(row.true_positive||0),fp=Number(row.false_positive||0),reviewed=tp+fp;
-   const rate=reviewed?fp/reviewed:null;
-   return {...row,reviewed_incidents:reviewed,false_positive_rate:rate,precision_estimate:reviewed?tp/reviewed:null,review_recommended:reviewed>=5&&rate!==null&&rate>=0.3,metric_note:"Based on analyst-labelled incidents only; conflicting labels are excluded from TP/FP rates. Not a model probability."};
-  });
+  const data=rows.results.map(row=>buildRuleFeedbackMetric(row));
   return json({data,source:"analyst_feedback",automaticRuleChanges:false});
  }
  const feedbackMatch=path.match(/^\\/api\\/incidents\\/([0-9a-f-]+)\\/feedback$/i);
@@ -262,8 +259,8 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
   if(!incident)return json({error:"Incident not found."},404);
   let body:Record<string,unknown>;
   try{body=await req.json() as Record<string,unknown>;}catch{return json({error:"Valid JSON is required."},400);}
-  const disposition=String(body.disposition||"");
-  if(!["TRUE_POSITIVE","FALSE_POSITIVE","BENIGN_EXPECTED","NEEDS_MORE_DATA"].includes(disposition))return json({error:"Choose a valid analyst disposition."},400);
+  const disposition=normalizeFeedbackDisposition(body.disposition);
+  if(!disposition)return json({error:"Choose a valid analyst disposition."},400);
   const notes=typeof body.notes==="string"?body.notes.trim():"";
   if(notes.length>2000)return json({error:"Feedback notes must be 2,000 characters or fewer."},400);
   const detection=parse(incident.detection_json) as Record<string,unknown>;
