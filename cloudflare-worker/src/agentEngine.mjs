@@ -383,7 +383,7 @@ export function reviewToolResult(action, result, error, context) {
       if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
       if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
       if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) privilegeChange = true;
-      if (/malware|infected|quarantined|yara_match|clamav|virus|trojan|ransomware|threat_detected/.test(eventText)) malwareFinding = true;
+      if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventText)) malwareFinding = true;
     }
   }
   const exact = matches > 0;
