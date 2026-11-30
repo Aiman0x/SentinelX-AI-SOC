@@ -218,13 +218,18 @@ export function planNextAction(state, tools) {
       if (Object.keys(hostInput).length) {
         const key = actionKey(id, hostInput);
         if (!state.visited.has(key)) {
-          const infoGain = Math.min(100, hostPriority(id, context, state) + (state.evidence.some(item => item.goal === "cross_source_correlation" && item.tool !== id) ? 0 : 10));
+          const infoGain = Math.min(100, hostPriority(id, context, state) + (state.evidence.some(item => item.tool !== id) ? 0 : 10));
           const riskReduction = context.riskScore !== null && context.riskScore >= 75 ? 90 : /critical|high/i.test(context.severity) ? 85 : 65;
           const uncertaintyReduction = state.evidence.length === 0 ? 85 : 55;
           const cost = id === "wazuh" ? 7 : 5;
           const utilityBreakdown = { informationGain: infoGain, riskReduction, uncertaintyReduction, cost, health: healthAdjustment(tool) };
           const utility = scoreUtility(infoGain, riskReduction, uncertaintyReduction, cost, utilityBreakdown.health);
-          candidates.push({ tool: id, input: hostInput, rationale: "Correlate host/account telemetry around the original incident time using a separate read-only source.", goal: "cross_source_correlation", utility, utilityBreakdown, actionKey: key });
+          const goal = ["suricata", "zeek"].includes(id) ? "network_correlation" : id === "sysmon" ? "process_correlation" : ["clamav", "yara"].includes(id) ? "malware_telemetry" : "cross_source_correlation";
+          const rationale = ["suricata", "zeek"].includes(id) ? "Correlate network telemetry with the observed indicator and incident time window."
+            : id === "sysmon" ? "Inspect endpoint process telemetry for relevant execution and parent/child context."
+            : ["clamav", "yara"].includes(id) ? "Check existing malware scan telemetry for matching host and incident context."
+            : "Correlate host/account telemetry around the original incident time using an independent read-only source.";
+          candidates.push({ tool: id, input: hostInput, rationale, goal, utility, utilityBreakdown, actionKey: key });
         }
       }
     }
