@@ -30,6 +30,7 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
   const [saving, setSaving] = useState(false);
   const [notesError, setNotesError] = useState('');
   const [report, setReport] = useState<string | null>(null);
+  const [reportHtml, setReportHtml] = useState<string | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
 
@@ -38,6 +39,7 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
     setStatus(c.status);
     setAssigneeValue(c.assignee);
     setReport(null);
+    setReportHtml(null);
     setReportError(null);
   }, [c.id, c.notes, c.status, c.assignee]);
 
@@ -104,8 +106,9 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
   const generateReport = async () => {
     setReportLoading(true); setReportError(null);
     try {
-      const result = await apiPost<{ markdown: string }>(`/api/incidents/${encodeURIComponent(c.id)}/report`, {});
+      const result = await apiPost<{ markdown: string; html: string }>(`/api/incidents/${encodeURIComponent(c.id)}/report`, {});
       setReport(result.markdown);
+      setReportHtml(result.html);
       toast('Detection report generated and saved to the SentinelX audit trail.', 'success');
     } catch (error) {
       setReportError(error instanceof Error ? error.message : 'Could not generate detection report.');
@@ -243,7 +246,20 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
         <p className="mt-3 text-[11px] text-sx-mute">{isBackendConfigured ? 'Notes and case changes are stored in the authenticated SentinelX backend and audit logged.' : 'Demo-mode notes are stored in this browser only.'}</p>
       </Panel>
       {reportError && <Panel title="Report error" bodyClass="p-3"><p className="text-xs text-sx-red">{reportError}</p></Panel>}
-      {report && <Panel title="SentinelX detection report" bodyClass="p-4"><pre className="whitespace-pre-wrap break-words text-xs leading-6 text-sx-ink">{report}</pre></Panel>}
+      {report && <Panel title="SentinelX detection report" bodyClass="p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-sx-mute">Report saved to the audit trail. Open the print-ready A4 version and choose “Save as PDF” in your browser's print dialog.</p>
+          <button className="btn btn-gold btn-sm" disabled={!reportHtml} onClick={() => {
+            if (!reportHtml) return;
+            const reportWindow = window.open("about:blank", "_blank", "noopener,noreferrer");
+            if (!reportWindow) { toast("Allow pop-ups for SentinelX to open the print-ready report.", "error"); return; }
+            reportWindow.document.open();
+            reportWindow.document.write(reportHtml);
+            reportWindow.document.close();
+          }}><FileText className="h-3.5 w-3.5" /> Open / Save PDF</button>
+        </div>
+        <pre className="whitespace-pre-wrap break-words text-xs leading-6 text-sx-ink">{report}</pre>
+      </Panel>}
     </div>
   );
 }
