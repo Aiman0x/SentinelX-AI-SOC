@@ -519,7 +519,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
             toolError = "";
             break;
           } catch (error) {
-            toolError = error instanceof Error ? error.message.slice(0, 300) : "Tool query failed";
+            toolError = error instanceof Error ? maskSensitive(error.message).slice(0, 300) : "Tool query failed";
             const canRetry = attemptsForStep === 1 && retryCount < maxRetries && toolAttempts < maxSteps && isRetryableToolFailure(error);
             if (!canRetry) break;
             retryCount++;
@@ -557,7 +557,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           attemptedFallbacks += final.attempts.length;
           if (final.answer.trim()) { conclusion = final.answer; llmExplanationUsed = true; }
         } catch (error) {
-          llmExplanationIssue = error instanceof Error ? error.message.slice(0, 220) : "Optional LLM explanation failed; deterministic conclusion retained.";
+          llmExplanationIssue = error instanceof Error ? maskSensitive(error.message).slice(0, 220) : "Optional LLM explanation failed; deterministic conclusion retained.";
         }
       }
 
@@ -599,10 +599,10 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         await env.DB.prepare("UPDATE audit_logs SET outcome=?,details=? WHERE id=? AND org_id=?")
           .bind("Failure", JSON.stringify({
             agent: "SentinelX Autonomous SOC Agent v2",
-            error: error instanceof Error ? error.message.slice(0, 300) : "Agent investigation failed"
+            error: error instanceof Error ? maskSensitive(error.message).slice(0, 300) : "Agent investigation failed"
           }), activeRunAuditId, actor.organization_id).run().catch(() => undefined);
       }
-      return json({ error: error instanceof Error ? error.message : "Agent investigation failed." }, 502);
+      return json({ error: error instanceof Error ? maskSensitive(error.message).slice(0, 300) : "Agent investigation failed." }, 502);
     }
   }
   if (path === "/api/ai/report" && request.method === "POST") {
