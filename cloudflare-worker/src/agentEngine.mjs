@@ -621,6 +621,30 @@ export function deterministicConclusion(state) {
     }
     lines.push("- Provider country is not the precise physical location of the operator; provider ownership does not identify the attacker.");
   }
+  lines.push("", "Root-cause assessment:");
+  lines.push("- " + String(state.rootCause?.summary ?? "No root cause established."));
+  lines.push("- Qualitative confidence: " + String(state.rootCause?.confidence ?? "low") + "; corroborating sources: " + String(state.rootCause?.corroboratingSources ?? 0) + ".");
+  if (state.attackChain.length) {
+    lines.push("", "Observed attack progression (ordered by event time where available):");
+    state.attackChain.forEach((item, index) => lines.push((index + 1) + ". " + item.label));
+  }
+  if (state.timeline.length) {
+    lines.push("", "Matched event timeline:");
+    for (const event of state.timeline.slice(0, 15)) {
+      const parts = [
+        event.time || "time unavailable",
+        event.source || "source unknown",
+        event.eventType || "event",
+        event.host ? "host " + event.host : "",
+        event.username ? "user " + event.username : "",
+        event.sourceIp ? "source IP " + event.sourceIp : "",
+        event.destinationIp ? "destination IP " + event.destinationIp : "",
+        event.categories?.length ? event.categories.join(", ") : ""
+      ].filter(Boolean);
+      lines.push("- " + parts.join(" | "));
+    }
+  }
+  lines.push("- Timeline contains matched event summaries only; it does not prove the full attack chain or initial access vector.");
   if (context.cachedThreatIntel.length) {
     lines.push("", "Previously consented workspace threat intelligence:");
     for (const item of context.cachedThreatIntel.slice(0, 5)) {
