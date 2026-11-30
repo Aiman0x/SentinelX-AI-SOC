@@ -113,6 +113,9 @@ export function extractInvestigationContext(prompt, caseContext) {
     caseTitle: stringValue(incident.title) ?? stringValue(parsed.title),
     caseDescription: stringValue(incident.description) ?? stringValue(parsed.description),
     severity: stringValue(incident.severity) ?? stringValue(parsed.severity) ?? "unknown",
+    riskScore: Number.isFinite(Number(incident.risk_score ?? parsed.riskScore)) ? Number(incident.risk_score ?? parsed.riskScore) : null,
+    riskLabel: stringValue(incident.risk_label) ?? stringValue(parsed.riskLabel),
+    ruleKey: stringValue(incident.rule_key) ?? stringValue(parsed.ruleKey),
     host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
     eventTypes, eventText, indicators, queryContains,
     cachedThreatIntel: asArray(parsed.cachedThreatIntelligence).filter(item => {
@@ -461,6 +464,8 @@ export function deterministicConclusion(state) {
     "- Host: " + (context.host || "not identified in supplied context"),
     "- Account: " + (context.username || "not identified in supplied context"),
     "- Severity: " + context.severity,
+    ...(context.riskScore !== null ? ["- SentinelX risk score: " + context.riskScore + "/100 (" + (context.riskLabel || "unclassified") + "; heuristic, not a probability)."] : []),
+    ...(context.ruleKey ? ["- Detection rule: " + context.ruleKey] : []),
     "- Source IP: " + (context.sourceIp || "not identified in supplied context"),
     "- Destination IP: " + (context.destinationIp || "not identified in supplied context"),
     "- Time window: " + (context.startTime && context.endTime ? context.startTime + " to " + context.endTime : "not specified"),
