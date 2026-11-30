@@ -80,6 +80,7 @@ function text(value: unknown, max = 200): string | null {
   return result || null;
 }
 function numeric(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
