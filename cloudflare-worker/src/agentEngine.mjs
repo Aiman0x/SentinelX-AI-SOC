@@ -177,13 +177,17 @@ export function createInvestigationState(context, startedAt = Date.now()) {
     visited: new Set(),
     evidence: [],
     decisionLog: [],
+    timeline: [],
+    attackChain: [],
+    rootCause: { summary: "No root cause assessment yet.", confidence: "low", corroboratingSources: 0, timelineEvents: 0, caveats: [] },
     hypotheses: context.hypotheses.map(item => ({ ...item, evidence: [] })),
     flags: {
       highRiskIndicator: context.cachedThreatIntel.some(item => {
         const assessment = safeObject(safeObject(safeObject(item).providers).assessment);
         return ["high_risk_signal", "suspicious_signal"].includes(String(assessment.level ?? ""));
       }),
-      processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, malwareObserved: false, networkEvidenceFound: false
+      processObserved: false, authEventsFound: false, authSuccessFound: false, accountCompromiseSequence: false,
+      privilegeObserved: false, malwareObserved: false, networkEvidenceFound: false
     },
     stopReason: null
   };
