@@ -200,7 +200,7 @@ export async function handleThreatIntelRoute(request: Request, env: ThreatIntelE
         virusTotalConfigured: Boolean(config?.virusTotalApiKey),
         abuseIpDbConfigured: Boolean(config?.abuseIpDbApiKey),
         allowExternalLookups: config?.allowExternalLookups === true,
-        enabled: Boolean(config?.allowExternalLookups && (config.virusTotalApiKey || config.abuseIpDbApiKey)),
+        enabled: Boolean(config && config.allowExternalLookups && (config.virusTotalApiKey || config.abuseIpDbApiKey)),
         canManage
       });
     } catch { return json({ error: "Threat-intelligence settings could not be decrypted." }, 500); }
@@ -213,8 +213,8 @@ export async function handleThreatIntelRoute(request: Request, env: ThreatIntelE
     try { body = await request.json() as Record<string, unknown>; } catch { return json({ error: "Invalid JSON." }, 400); }
     const suppliedVirusTotal = typeof body.virusTotalApiKey === "string" ? body.virusTotalApiKey.trim() : "";
     const suppliedAbuse = typeof body.abuseIpDbApiKey === "string" ? body.abuseIpDbApiKey.trim() : "";
-    if (suppliedVirusTotal && (suppliedVirusTotal.length < 8 || suppliedVirusTotal.length > 512)) return json({ error: "VirusTotal API key length is invalid." }, 400);
-    if (suppliedAbuse && (suppliedAbuse.length < 8 || suppliedAbuse.length > 512)) return json({ error: "AbuseIPDB API key length is invalid." }, 400);
+    if (suppliedVirusTotal && (suppliedVirusTotal.length < 8 || suppliedVirusTotal.length > 512 || !/^[A-Za-z0-9._-]+$/.test(suppliedVirusTotal))) return json({ error: "VirusTotal API key format or length is invalid." }, 400);
+    if (suppliedAbuse && (suppliedAbuse.length < 8 || suppliedAbuse.length > 512 || !/^[A-Za-z0-9._-]+$/.test(suppliedAbuse))) return json({ error: "AbuseIPDB API key format or length is invalid." }, 400);
     const key = configKey(actor.organization_id);
     let previous: ThreatIntelConfig = { virusTotalApiKey: "", abuseIpDbApiKey: "", allowExternalLookups: false };
     try { previous = await loadConfig(env, actor.organization_id) || previous; }
