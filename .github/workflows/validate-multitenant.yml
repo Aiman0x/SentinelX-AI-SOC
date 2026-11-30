@@ -21,5 +21,7 @@ jobs:
         run: npm ci
       - name: Build frontend
         run: npm run build
+      - name: Run Worker unit tests
+        run: node --test cloudflare-worker/src/*.test.mjs
       - name: Bundle Worker without deploying
         run: npx --yes wrangler@4 deploy --dry-run --config cloudflare-worker/wrangler.toml

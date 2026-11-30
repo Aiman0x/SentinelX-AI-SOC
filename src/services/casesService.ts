@@ -22,9 +22,11 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
   const host = typeof row.host === 'string' ? row.host : '';
   const sourceIp = typeof row.source_ip === 'string' ? row.source_ip : '';
   const eventIds = typeof row.event_ids === 'string' ? row.event_ids.split(',').map(value => value.trim()).filter(Boolean) : Array.isArray(row.event_ids) ? row.event_ids.map(String) : [];
-  const ruleKey = typeof row.incident_key === 'string' ? row.incident_key.split('|')[1] || row.incident_key : 'detection';
+  const ruleKey = typeof row.rule_key === 'string' ? row.rule_key : 'detection';
   const firstSeen = String(row.first_seen ?? nowIso());
   const lastSeen = String(row.last_seen ?? firstSeen);
+  const riskScore = row.risk_score === null || row.risk_score === undefined ? null : Number.isFinite(Number(row.risk_score)) ? Number(row.risk_score) : null;
+  const riskLabel = typeof row.risk_label === "string" ? row.risk_label : "";
   return {
     id: String(row.id ?? 'incident-unknown'),
     title: String(row.title ?? 'Security detection incident'),
@@ -32,7 +34,8 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
     assets: host ? [host] : [],
     createdAt: firstSeen, updatedAt: lastSeen,
     overview: String(row.description ?? 'A detection rule matched incoming security telemetry.')
-      + ` Confidence: ${Number(row.confidence ?? 0)}%. Events: ${eventCount}. Source IP: ${sourceIp || 'not recorded'}.`,
+      + ` Rule confidence: ${Number(row.confidence ?? 0)}% (heuristic). Events: ${eventCount}. Source IP: ${sourceIp || 'not recorded'}.`
+      + (riskScore !== null ? ` Risk score: ${riskScore}/100 (${riskLabel || 'heuristic'}; not a probability).` : ""),
     notes: [],
     evidence: evidenceCount ? [`${evidenceCount} evidence snapshot(s) stored with SHA-256 integrity hashes.`] : [],
     alertIds: eventIds,
@@ -40,7 +43,7 @@ function mapSecurityIncident(row: Record<string, unknown>): SecurityCase {
       id: String(row.id ?? 'incident') + '-detection',
       time: firstSeen,
       title: 'Detection rule matched',
-      detail: `${ruleKey} · ${eventCount} linked event(s) · last seen ${lastSeen}`,
+      detail: `${ruleKey} · ${eventCount} linked event(s)${riskScore !== null ? ` · risk ${riskScore}/100` : ""} · last seen ${lastSeen}`,
       kind: 'detection',
     }],
     recommended: [

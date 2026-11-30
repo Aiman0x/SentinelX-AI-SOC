@@ -1,4 +1,7 @@
 import { currentUser } from "./auth";
+import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
+import { calculateIncidentRisk } from "./riskScoring.mjs";
+import { isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
 
 type Severity = "critical"|"high"|"medium"|"low"|"info";
 type Env = { DB:D1Database };
@@ -73,14 +76,23 @@ function deepField(value:unknown,names:string[]):unknown{
 function windowsEventCode(e:EventRow,normalized:unknown,raw:unknown):string{
  const explicit=deepField(normalized,["eventID","eventCode","winEventID"])??deepField(raw,["eventID","eventCode","winEventID"]);
  if(explicit!==undefined&&/^\d{3,5}$/.test(String(explicit)))return String(explicit);
- const match=(e.event_type+" "+e.message).match(/(?:windows[_ -]?)?(?:event[_ -]?)?(4624|5140|5145|5379|4798)\b/i);
+ const match=(e.event_type+" "+e.message).match(/(?:windows[_ -]?)?(?:event[_ -]?)?(4624|4625|4672|4697|4720|4728|4732|4756|5140|5145|5379|4798|1102|4104)\b/i);
  return match?.[1]||"";
 }
 function isRemoteAddress(value:unknown):boolean{
  const ip=String(value||"").trim().toLowerCase();
  return Boolean(ip&&ip!=="-"&&ip!=="unknown"&&ip!=="127.0.0.1"&&ip!=="::1"&&ip!=="::ffff:127.0.0.1"&&ip!=="0.0.0.0");
 }
-function incidentFingerprint(org:string,rule:string,e:EventRow){return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),(e.source_ip||"").toLowerCase()].join("|");}
+function incidentFingerprint(org:string,rule:string,e:EventRow){
+ const observed=Date.parse(e.observed_at);
+ const timeBucket=Number.isFinite(observed)?Math.floor(observed/(24*60*60*1000)):String(e.observed_at||"").slice(0,10);
+ if(rule==="SX-AUTH-003")return [org,rule,(e.source_ip||"").toLowerCase(),timeBucket].join("|");
+ const indicator=rule.startsWith("SX-NET")?(e.destination_ip||e.source_ip||""): (e.source_ip||"");
+ const eventType=rule==="SX-WAZUH-001"?(e.event_type||"").toLowerCase():"";
+ const normalized=parse(e.normalized_json);
+ const wazuhRuleId=rule==="SX-WAZUH-001"?String(deepField(normalized,["ruleId","rule_id"])??""):"";
+ return [org,rule,(e.host||"").toLowerCase(),(e.username||"").toLowerCase(),indicator.toLowerCase(),eventType,wazuhRuleId,timeBucket].join("|");
+}
 async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>}>>{
  const ev=parse(e.normalized_json) as Record<string,unknown>;const raw=parse(e.raw_json);const text=(e.event_type+" "+e.message).toLowerCase();const out=[];
  const eventCode=windowsEventCode(e,ev,raw);
@@ -88,6 +100,8 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  const processName=String(deepField(ev,["processName","process_name","image","processPath"])??deepField(raw,["processName","process_name","image","processPath"])??"");
  const remoteSourceIp=e.source_ip??deepField(ev,["ipAddress","sourceIp","srcIp"])??deepField(raw,["ipAddress","sourceIp","srcIp"]);
  const shareName=String(deepField(ev,["shareName","share_name","relativeTargetName"])??deepField(raw,["shareName","share_name","relativeTargetName"])??"");
+ const targetGroup=String(deepField(ev,["TargetUserName","TargetGroupName","GroupName"])??deepField(raw,["TargetUserName","TargetGroupName","GroupName"])??"");
+ const privilegedGroup=isPrivilegedGroupName(targetGroup);
  const systemAccount=/^(?:SYSTEM|NT AUTHORITY\\SYSTEM|(?:[^\\]+\\)?SYSTEM)$/i.test(String(e.username||"").trim());
  const servicesProcess=/services\.exe$/i.test(processName.replace(/\//g,"\\"));
  const benignServiceLogon=eventCode==="4624"&&logonType==="5"&&systemAccount&&servicesProcess;
@@ -97,10 +111,14 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  const remoteAdminShare=(eventCode==="5140"||eventCode==="5145")&&adminShare;
  const count=async(sql:string,...args:unknown[])=>{const r=await db.prepare(sql).bind(...args).first<{n:number}>();return Number(r?.n||0);};
  const sourceIp=String(e.source_ip||'').toLowerCase();const isLoopback=sourceIp==='127.0.0.1'||sourceIp==='::1'||sourceIp==='::ffff:127.0.0.1';const hasIdentity=Boolean(e.username||(e.source_ip&&!isLoopback));
- const failures=hasIdentity?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=datetime(?,'-10 minutes') AND observed_at<=? AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
- if(failures>=5&&(/fail|4625/.test(text)))out.push({key:"SX-AUTH-001",title:"Repeated Authentication Failures",description:`${failures} failed authentication events for the same user/source within 10 minutes.`,severity:"high" as Severity,confidence:88,mitre:[{id:"T1110",name:"Brute Force"}]});
- const success=hasIdentity?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=datetime(?,'-10 minutes') AND observed_at<=? AND (lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
- if(failures>=3&&success>0&&(/success|4624/.test(text)))out.push({key:"SX-AUTH-002",title:"Failed Logons Followed by Success",description:`${failures} failed logons followed by a successful logon for the same account/source within 10 minutes.`,severity:"critical",confidence:94,mitre:[{id:"T1110",name:"Brute Force"},{id:"T1078",name:"Valid Accounts"}]});
+ const isFailureEvent=/fail|4625/.test(text);const isSuccessEvent=/success|4624/.test(text);
+ const failures=hasIdentity&&(isFailureEvent||isSuccessEvent)?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
+ if(failures>=5&&isFailureEvent)out.push({key:"SX-AUTH-001",title:"Repeated Authentication Failures",description:`${failures} failed authentication events for the same user/source within 10 minutes.`,severity:"high" as Severity,confidence:88,mitre:[{id:"T1110",name:"Brute Force"}]});
+ const success=hasIdentity&&isSuccessEvent?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
+ if(failures>=3&&success>0&&isSuccessEvent)out.push({key:"SX-AUTH-002",title:"Failed Logons Followed by Success",description:`${failures} failed logons followed by a successful logon for the same account/source within 10 minutes.`,severity:"critical",confidence:94,mitre:[{id:"T1110",name:"Brute Force"},{id:"T1078",name:"Valid Accounts"}]});
+ const sprayAccounts=e.source_ip&&isFailureEvent?await count("SELECT COUNT(DISTINCT lower(trim(username))) n FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND trim(username)<>'' AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')",e.org_id,e.source_ip,e.observed_at,e.observed_at):0;
+ const sprayFinding=passwordSprayFinding(sprayAccounts);
+ if(sprayFinding)out.push({key:"SX-AUTH-003",title:"Possible Password Spraying",description:`${sprayFinding.distinctAccountCount} distinct accounts received failed authentication attempts from the same source IP within 10 minutes.`,severity:sprayFinding.severity,confidence:sprayFinding.confidence,mitre:[{id:"T1110",name:"Brute Force"}]});
  if(/powershell|encodedcommand|wscript|cscript|mshta/.test(text))out.push({key:"SX-END-001",title:"Suspicious Script Interpreter Activity",description:"Script interpreter activity matched a high-risk execution pattern.",severity:"high",confidence:78,mitre:[{id:"T1059",name:"Command and Scripting Interpreter"}]});
  if(/runonce|currentversion\\run|scheduled.?task|service.?install/.test(text))out.push({key:"SX-END-002",title:"Persistence-Related Configuration Change",description:"Event indicates a persistence-related configuration change.",severity:"high",confidence:80,mitre:[{id:"T1053",name:"Scheduled Task/Job"}]});
  if(!benignServiceLogon&&!noisyInventoryEvent&&(remoteNetworkLogon||remoteAdminShare))out.push({key:"SX-END-003",title:"Unexpected Remote Service Logon",description:remoteNetworkLogon?("Windows network logon (type "+logonType+") from remote source "+String(remoteSourceIp)+"."):("Remote access to administrative share "+shareName+" recorded by Windows event "+eventCode+"."),severity:"high",confidence:remoteAdminShare?82:76,mitre:[{id:"T1021",name:"Remote Services"}]});
@@ -108,7 +126,8 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  if(/windows_audit_log_cleared|security_log_cleared|event.?log.?cleared|1102/.test(text))out.push({key:"SX-WIN-001",title:"Windows Security Audit Log Cleared",description:"Windows reported that the Security audit log was cleared. Validate whether this was an authorized administrative action.",severity:"high",confidence:92,mitre:[{id:"T1070.001",name:"Clear Windows Event Logs"}]});
  if(/windows_service_installed|service_installed|4697/.test(text))out.push({key:"SX-WIN-002",title:"Windows Service Installed",description:"A new Windows service was installed. Verify the service name, binary path and installer context.",severity:"high",confidence:82,mitre:[{id:"T1543.003",name:"Windows Service"}]});
  if(/windows_user_created|user_created|4720/.test(text))out.push({key:"SX-WIN-003",title:"Windows User Account Created",description:"A new local or domain user account was created. Verify the initiating account and authorization.",severity:"medium",confidence:78,mitre:[{id:"T1136.001",name:"Create Account: Local Account"}]});
- if(/windows_group_member_added|group_member_added|4728|4732/.test(text))out.push({key:"SX-WIN-004",title:"Windows Security Group Membership Changed",description:"A user was added to a security-enabled group. Verify whether the membership change was approved.",severity:"medium",confidence:80,mitre:[{id:"T1098",name:"Account Manipulation"}]});
+ if(eventCode&&["4728","4732","4756"].includes(eventCode)&&privilegedGroup)out.push({key:"SX-WIN-005",title:"Privileged Group Membership Changed",description:`A member was added to the privileged group ${targetGroup}. Validate the initiating account, target member and approval record.`,severity:"high",confidence:91,mitre:[{id:"T1098",name:"Account Manipulation"}]});
+ if(!privilegedGroup&&/windows_group_member_added|group_member_added|4728|4732|4756/.test(text))out.push({key:"SX-WIN-004",title:"Windows Security Group Membership Changed",description:"A user was added to a security-enabled group. Verify whether the membership change was approved.",severity:"medium",confidence:80,mitre:[{id:"T1098",name:"Account Manipulation"}]});
  // Wazuh has already applied its own detection rules. Surface medium/high/critical
  // findings as SentinelX incidents for analyst triage, without inventing a MITRE mapping.
  const wazuhSeverity=String(e.severity||"").toLowerCase();
@@ -126,15 +145,49 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  }
  return out;
 }
-async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin"){
+type IntelContext={level:string;summary:Array<Record<string,unknown>>};
+async function loadThreatIntelContext(env:Env,e:EventRow):Promise<IntelContext>{
+ const indicatorSet=new Set<string>();
+ for(const value of [e.source_ip,e.destination_ip]){
+  const ip=normalizeIpAddress(value);
+  if(ip&&isPublicIpAddress(ip))indicatorSet.add(ip);
+ }
+ const indicators=Array.from(indicatorSet).slice(0,2);
+ if(!indicators.length)return {level:"none",summary:[]};
+ let intelRows:{results:Array<{source_record_id:string;payload_json:string}>};
+ try{
+  intelRows=await env.DB.prepare("SELECT source_record_id,payload_json FROM soc_records WHERE org_id=? AND entity_type='threat_intel_enrichment' AND source_table='indicator_cache' AND source_record_id IN ("+indicators.map(()=>"?").join(",")+")")
+   .bind(e.org_id,...indicators).all<{source_record_id:string;payload_json:string}>();
+ }catch{return {level:"none",summary:[]};}
+ const levels:string[]=[];
+ const summary:Array<Record<string,unknown>>=[];
+ for(const row of intelRows.results){
+  const payload=parse(row.payload_json) as Record<string,unknown>;
+  const expiresAt=typeof payload.expiresAt==="string"?Date.parse(payload.expiresAt):Number.NaN;
+  if(payload.status!=="complete"||!Number.isFinite(expiresAt)||expiresAt<=Date.now())continue;
+  const providers=(payload.providers&&typeof payload.providers==="object"?payload.providers:{}) as Record<string,unknown>;
+  const assessment=(providers.assessment&&typeof providers.assessment==="object"?providers.assessment:{}) as Record<string,unknown>;
+  const level=String(assessment.level||"none");
+  if(level!=="none")levels.push(level);
+  const vt=(providers.virusTotal&&typeof providers.virusTotal==="object"?providers.virusTotal:{}) as Record<string,unknown>;
+  const abuse=(providers.abuseIpDb&&typeof providers.abuseIpDb==="object"?providers.abuseIpDb:{}) as Record<string,unknown>;
+  summary.push({indicator:row.source_record_id,level,enrichedAt:payload.enrichedAt,virusTotalStatus:vt.status,abuseIpDbStatus:abuse.status});
+ }
+ const level=levels.includes("high_risk_signal")?"high_risk_signal":levels.includes("suspicious_signal")?"suspicious_signal":levels.includes("no_strong_negative_signal")?"no_strong_negative_signal":"none";
+ return {level,summary};
+}
+async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin",intelContext?:IntelContext){
  const key=incidentFingerprint(e.org_id,rule.key,e);const incidentId=uuid();const now=e.observed_at;
- await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN excluded.severity='critical' OR (excluded.severity='high' AND security_incidents.severity NOT IN ('critical')) OR (excluded.severity='medium' AND security_incidents.severity IN ('low','info')) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,updated_at=CURRENT_TIMESTAMP")
- .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,e.host,e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
- const incident=await env.DB.prepare("SELECT id FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string}>();if(!incident)return;
+ await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN (CASE excluded.severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 ELSE 1 END)>(CASE security_incidents.severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 ELSE 1 END) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),first_seen=MIN(security_incidents.first_seen,excluded.first_seen),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,title=excluded.title,description=excluded.description,status='open',updated_at=CURRENT_TIMESTAMP")
+ .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,rule.key==="SX-AUTH-003"?null:e.host,rule.key==="SX-AUTH-003"?null:e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
+ const incident=await env.DB.prepare("SELECT id,severity,confidence FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string;severity:Severity;confidence:number}>();if(!incident)return;
  let related:EventRow[]=[e];
- if(rule.key==="SX-AUTH-001"||rule.key==="SX-AUTH-002"){
+ if(rule.key==="SX-AUTH-003"){
+  const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login') ORDER BY observed_at LIMIT 100").bind(e.org_id,e.source_ip,e.observed_at,e.observed_at).all<EventRow>();
+  if(rows.results.length)related=rows.results;
+ } else if(rule.key==="SX-AUTH-001"||rule.key==="SX-AUTH-002"){
   const eventFilter=rule.key==="SX-AUTH-001"?"(lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')":"(lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login' OR lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')";
-  const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=datetime(?,'-10 minutes') AND observed_at<=? AND "+eventFilter+" ORDER BY observed_at LIMIT 100").bind(e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at).all<EventRow>();
+  const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND "+eventFilter+" ORDER BY observed_at LIMIT 100").bind(e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at).all<EventRow>();
   if(rows.results.length)related=rows.results;
  }
  for(const item of related){
@@ -145,23 +198,47 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  }
  const totals=await env.DB.prepare("SELECT COUNT(*) AS event_count,COUNT(DISTINCT e.source) AS source_count FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=? AND ie.incident_id=?").bind(e.org_id,incident.id).first<{event_count:number;source_count:number}>();
  const evidenceTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM evidence_records WHERE org_id=? AND incident_id=?").bind(e.org_id,incident.id).first<{n:number}>();
- const confidence=Math.min(99,rule.confidence+Math.min(8,Math.max(0,Number(totals?.event_count||1)-1)*2)+(Number(totals?.source_count||1)>1?5:0));
- await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?").bind(Number(totals?.event_count||1),Number(evidenceTotal?.n||0),confidence,e.org_id,incident.id).run();
+ const eventCount=Number(totals?.event_count||1);
+ const sourceCount=Number(totals?.source_count||1);
+ const confidence=Math.max(0,Math.min(100,rule.confidence));
+ const threatIntelLevel=intelContext?.level??"none";
+ const threatIntelSummary=intelContext?.summary??[];
+ const risk=calculateIncidentRisk({severity:incident.severity,confidence:Math.max(Number(incident.confidence||0),confidence),eventCount,sourceCount,threatIntelLevel});
+ const detection=JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType,riskScore:risk.score,riskLabel:risk.label,riskModelVersion:risk.modelVersion,riskIsProbability:false,riskFactors:risk.factors,threatIntel:threatIntelSummary});
+ await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),detection_json=?,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?")
+  .bind(eventCount,Number(evidenceTotal?.n||0),confidence,detection,e.org_id,incident.id).run();
 }
 export async function evaluateSecurityEvent(env:Env,eventId:string):Promise<void>{
- const e=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE id=?").bind(eventId).first<EventRow>();if(!e)return;
- const rules=await builtinMatches(env.DB,e);for(const r of rules)await addFinding(env,e,r);
+ const e=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE id=?").bind(eventId).first<EventRow>();
+ if(!e)return;
+ const rules=await builtinMatches(env.DB,e);
  const custom=await env.DB.prepare("SELECT rule_key,title,description,severity,confidence,rule_type,sigma_yaml,definition_json,mitre_json FROM detection_rules WHERE org_id=? AND enabled=1").bind(e.org_id).all<Rule>();
  const flat={...parse(e.normalized_json),source:e.source,event_type:e.event_type,host:e.host,source_ip:e.source_ip,destination_ip:e.destination_ip,username:e.username,message:e.message,severity:e.severity};
- for(const r of custom.results){let matched=false;if(r.rule_type==="sigma"&&r.sigma_yaml)matched=sigmaSelection(r.sigma_yaml,flat);else{const def=parse(r.definition_json) as Record<string,unknown>;matched=Object.entries(def).every(([k,v])=>matchValue((flat as Record<string,unknown>)[k],v));}
-  if(matched){const mitre=parse(r.mitre_json);await addFinding(env,e,{key:r.rule_key,title:r.title,description:r.description||"Custom detection rule matched.",severity:r.severity,confidence:r.confidence,mitre:Array.isArray(mitre)?mitre:[]},r.rule_type);}
+ const matchedCustom:Array<{rule:Rule;mitre:Array<{id:string;name:string}>}>=[];
+ for(const rule of custom.results){
+  let matched=false;
+  if(rule.rule_type==="sigma"&&rule.sigma_yaml)matched=sigmaSelection(rule.sigma_yaml,flat);
+  else{
+   const definition=parse(rule.definition_json) as Record<string,unknown>;
+   matched=Object.entries(definition).every(([key,value])=>matchValue((flat as Record<string,unknown>)[key],value));
+  }
+  if(matched){
+   const mitre=parse(rule.mitre_json);
+   matchedCustom.push({rule,mitre:Array.isArray(mitre)?mitre:[]});
+  }
+ }
+ const intelContext=rules.length||matchedCustom.length?await loadThreatIntelContext(env,e):{level:"none",summary:[]};
+ for(const rule of rules)await addFinding(env,e,rule,"builtin",intelContext);
+ for(const item of matchedCustom){
+  const rule=item.rule;
+  await addFinding(env,e,{key:rule.rule_key,title:rule.title,description:rule.description||"Custom detection rule matched.",severity:rule.severity,confidence:rule.confidence,mitre:item.mitre},rule.rule_type,intelContext);
  }
 }
 export async function handleDetectionRoute(req:Request,env:Env,path:string):Promise<Response|null>{
  if(!path.startsWith("/api/detections/")&&!path.startsWith("/api/incidents")&&!path.startsWith("/api/evidence")&&path!=="/api/alerts"&&path!=="/api/rules")return null;
  const actor=await currentUser(req,env as Parameters<typeof currentUser>[1]) as Actor|null;if(!actor)return json({error:"Authentication required."},401);
  const org=actor.organization_id;
- if((path==="/api/detections/rules"||path==="/api/rules")&&req.method==="GET"){const r=await env.DB.prepare("SELECT rule_key,title,description,enabled,severity,confidence,rule_type,sigma_yaml,mitre_json,created_at,updated_at FROM detection_rules WHERE org_id=? ORDER BY rule_key").bind(org).all();const builtinRules=[{ruleKey:"SX-AUTH-001",title:"Repeated Authentication Failures",severity:"high",mitre:["T1110"]},{ruleKey:"SX-AUTH-002",title:"Failed Logons Followed by Success",severity:"critical",mitre:["T1110","T1078"]},{ruleKey:"SX-END-001",title:"Suspicious Script Interpreter Activity",severity:"high",mitre:["T1059"]},{ruleKey:"SX-END-002",title:"Persistence-Related Configuration Change",severity:"high",mitre:["T1053"]},{ruleKey:"SX-END-003",title:"Unexpected Remote Service Logon",severity:"high",mitre:["T1021"]},{ruleKey:"SX-NET-001",title:"Potential Periodic Outbound Communication",severity:"medium",mitre:["T1071"]},{ruleKey:"SX-WIN-001",title:"Windows Security Audit Log Cleared",severity:"high",mitre:["T1070.001"]},{ruleKey:"SX-WIN-002",title:"Windows Service Installed",severity:"high",mitre:["T1543.003"]},{ruleKey:"SX-WIN-003",title:"Windows User Account Created",severity:"medium",mitre:["T1136.001"]},{ruleKey:"SX-WIN-004",title:"Windows Security Group Membership Changed",severity:"medium",mitre:["T1098"]}];return json({data:[...builtinRules,...r.results],builtinRules,customRules:r.results});}
+ if((path==="/api/detections/rules"||path==="/api/rules")&&req.method==="GET"){const r=await env.DB.prepare("SELECT rule_key,title,description,enabled,severity,confidence,rule_type,sigma_yaml,mitre_json,created_at,updated_at FROM detection_rules WHERE org_id=? ORDER BY rule_key").bind(org).all();const builtinRules=[{ruleKey:"SX-AUTH-001",title:"Repeated Authentication Failures",severity:"high",mitre:["T1110"]},{ruleKey:"SX-AUTH-002",title:"Failed Logons Followed by Success",severity:"critical",mitre:["T1110","T1078"]},{ruleKey:"SX-AUTH-003",title:"Possible Password Spraying",severity:"high",mitre:["T1110"]},{ruleKey:"SX-END-001",title:"Suspicious Script Interpreter Activity",severity:"high",mitre:["T1059"]},{ruleKey:"SX-END-002",title:"Persistence-Related Configuration Change",severity:"high",mitre:["T1053"]},{ruleKey:"SX-END-003",title:"Unexpected Remote Service Logon",severity:"high",mitre:["T1021"]},{ruleKey:"SX-NET-001",title:"Potential Periodic Outbound Communication",severity:"medium",mitre:["T1071"]},{ruleKey:"SX-WIN-001",title:"Windows Security Audit Log Cleared",severity:"high",mitre:["T1070.001"]},{ruleKey:"SX-WIN-002",title:"Windows Service Installed",severity:"high",mitre:["T1543.003"]},{ruleKey:"SX-WIN-003",title:"Windows User Account Created",severity:"medium",mitre:["T1136.001"]},{ruleKey:"SX-WIN-004",title:"Windows Security Group Membership Changed",severity:"medium",mitre:["T1098"]},{ruleKey:"SX-WIN-005",title:"Privileged Group Membership Changed",severity:"high",mitre:["T1098"]}];return json({data:[...builtinRules,...r.results],builtinRules,customRules:r.results});}
  if(path==="/api/detections/rules"&&req.method==="POST"){
   if(!["owner","admin"].includes(actor.role))return json({error:"Admin permission required."},403);
   const body=await req.json() as Record<string,unknown>;const key=safe(body.ruleKey).trim(),title=safe(body.title).trim(),yaml=typeof body.sigmaYaml==="string"?body.sigmaYaml:"";
@@ -185,7 +262,7 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
   const ageFilter=status==="active"?`julianday(${latestReceived})>=julianday('now','-24 hours')`:
    status==="archived"?`julianday(${latestReceived})<julianday('now','-24 hours') AND julianday(${latestReceived})>=julianday('now','-30 days')`:
    `julianday(${latestReceived})>=julianday('now','-30 days')`;
-  const r=await env.DB.prepare(`SELECT si.id,si.incident_key,si.title,si.description,si.severity,si.confidence,si.status,si.first_seen,si.last_seen,si.event_count,si.host,si.username,si.source_ip,si.mitre_json,si.evidence_count,si.created_at,si.updated_at,${latestReceived} AS last_received_at,(SELECT group_concat(DISTINCT e.source) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS source_summary,(SELECT group_concat(DISTINCT e.event_id) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS event_ids,(SELECT group_concat(DISTINCT e.source_ip) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND e.source_ip IS NOT NULL) AS source_ips FROM security_incidents si WHERE si.org_id=? AND (${ageFilter}) AND (?='' OR EXISTS (SELECT 1 FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND lower(e.source)=?)) ORDER BY si.last_seen DESC LIMIT ?`)
+  const r=await env.DB.prepare(`SELECT si.id,si.incident_key,si.title,si.description,si.severity,si.confidence,CASE WHEN json_valid(si.detection_json) THEN json_extract(si.detection_json,'$.ruleKey') END AS rule_key,CASE WHEN json_valid(si.detection_json) THEN json_extract(si.detection_json,'$.riskScore') END AS risk_score,CASE WHEN json_valid(si.detection_json) THEN json_extract(si.detection_json,'$.riskLabel') END AS risk_label,si.status,si.first_seen,si.last_seen,si.event_count,si.host,si.username,si.source_ip,si.mitre_json,si.evidence_count,si.created_at,si.updated_at,${latestReceived} AS last_received_at,(SELECT group_concat(DISTINCT e.source) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS source_summary,(SELECT group_concat(DISTINCT e.event_id) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS event_ids,(SELECT group_concat(DISTINCT e.source_ip) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND e.source_ip IS NOT NULL) AS source_ips FROM security_incidents si WHERE si.org_id=? AND (${ageFilter}) AND (?='' OR EXISTS (SELECT 1 FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND lower(e.source)=?)) ORDER BY si.last_seen DESC LIMIT ?`)
    .bind(org,source,source,limit).all();
   return json({data:r.results,retention:{view:status,activeHours:24,totalDays:30,source:source||"all"}});
  }

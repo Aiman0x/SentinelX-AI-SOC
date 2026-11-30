@@ -1,7 +1,7 @@
 # Phase 2 — Threat Intelligence and Indicator Enrichment
 
 **Branch:** `phase-2/threat-intelligence-enrichment`  
-**Status:** Implementation in progress; requires CI, merge, production deployment and a workspace-admin provider configuration before external lookups can run.
+**Status:** Code and UI deployed to production Worker version 110. Automatic external lookups remain disabled until a workspace owner/admin adds a provider key and explicitly authorizes sharing.
 
 ## Delivered in this phase branch
 
