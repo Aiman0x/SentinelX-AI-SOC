@@ -17,13 +17,22 @@ function extractIpTokens(text) {
   return [...new Set(candidates.map(normalizeIpAddress).filter(Boolean))];
 }
 function extractIndicators(prompt, eventText) {
-  const source = String(prompt ?? "");
+  const source = String(prompt ?? "") + " " + String(eventText ?? "");
   const indicators = [];
-  for (const ip of extractIpTokens(source + " " + String(eventText ?? ""))) {
+  for (const ip of extractIpTokens(source)) {
     indicators.push({ type: "ip", value: ip, isPublic: isPublicIpAddress(ip) });
   }
   const urls = source.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
-  for (const url of urls.slice(0, 5)) indicators.push({ type: "url", value: url.replace(/[),.;]+$/, ""), isPublic: true });
+  for (const rawUrl of urls.slice(0, 5)) {
+    try {
+      const parsed = new URL(rawUrl.replace(/[),.;]+$/, ""));
+      const hostIp = normalizeIpAddress(parsed.hostname);
+      const isPublic = hostIp ? isPublicIpAddress(hostIp) : !/(?:localhost|\.local|\.internal)$/i.test(parsed.hostname);
+      parsed.search = "";
+      parsed.hash = "";
+      indicators.push({ type: "url", value: parsed.toString(), isPublic });
+    } catch { /* malformed URLs are not sent to providers */ }
+  }
   const hashes = source.match(/\b(?:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})\b/gi) ?? [];
   for (const hash of hashes.slice(0, 5)) indicators.push({ type: "hash", value: hash.toLowerCase(), isPublic: true });
   const domains = source.match(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|pk|uk|dev|app|info|biz|xyz|online|site|cloud)\b/gi) ?? [];
@@ -117,6 +126,9 @@ function actionKey(tool, input) {
 function healthAdjustment(tool) {
   return tool.health === "verified" ? 7 : tool.health === "failed" ? -100 : -7;
 }
+function scoreUtility(infoGain, riskReduction, uncertaintyReduction, cost, health) {
+  return Math.max(0, Math.min(100, Math.round(infoGain * 0.45 + riskReduction * 0.35 + uncertaintyReduction * 0.2 - cost + health)));
+}
 function hostPriority(id, context, state) {
   let score = 50;
   if (context.categories.auth) score = id === "windows_security" ? 94 : id === "wazuh" ? 88 : 45;
@@ -168,24 +180,32 @@ export function planNextAction(state, tools) {
       if (Object.keys(hostInput).length) {
         const key = actionKey(id, hostInput);
         if (!state.visited.has(key)) {
-          const base = hostPriority(id, context, state);
-          const utility = Math.max(0, Math.min(100, base + healthAdjustment(tool) - state.evidence.length));
-          candidates.push({ tool: id, input: hostInput, rationale: "Correlate host/account telemetry around the original incident time using a separate read-only source.", goal: "cross_source_correlation", utility, actionKey: key });
+          const infoGain = Math.min(100, hostPriority(id, context, state) + (state.evidence.some(item => item.goal === "cross_source_correlation" && item.tool !== id) ? 0 : 10));
+          const riskReduction = /critical|high/i.test(context.severity) ? 85 : 65;
+          const uncertaintyReduction = state.evidence.length === 0 ? 85 : 55;
+          const cost = id === "wazuh" ? 7 : 5;
+          const utilityBreakdown = { informationGain: infoGain, riskReduction, uncertaintyReduction, cost, health: healthAdjustment(tool) };
+          const utility = scoreUtility(infoGain, riskReduction, uncertaintyReduction, cost, utilityBreakdown.health);
+          candidates.push({ tool: id, input: hostInput, rationale: "Correlate host/account telemetry around the original incident time using a separate read-only source.", goal: "cross_source_correlation", utility, utilityBreakdown, actionKey: key });
         }
       }
     }
     if (["virustotal", "abuseipdb", "urlscan"].includes(id)) {
       for (const indicator of context.indicators) {
-        if (indicator.type === "ip" && !indicator.isPublic) continue;
+        if (!indicator.isPublic) continue;
         if (id === "abuseipdb" && indicator.type !== "ip") continue;
         if (id === "urlscan" && !["ip", "domain", "url"].includes(indicator.type)) continue;
         const input = makeInput(tool, { type: indicator.type, indicator: indicator.value });
         if (!input.type || !input.indicator) continue;
         const key = actionKey(id, input);
         if (state.visited.has(key)) continue;
-        const base = id === "virustotal" ? 86 : id === "abuseipdb" ? 82 : 72;
-        const utility = Math.max(0, Math.min(100, base + healthAdjustment(tool) + (state.flags.highRiskIndicator ? 3 : 0) - state.evidence.length));
-        candidates.push({ tool: id, input, rationale: "Enrich the observed indicator with a configured read-only reputation provider; treat the result as a signal, not proof.", goal: "indicator_enrichment", utility, actionKey: key });
+        const infoGain = id === "virustotal" ? 86 : id === "abuseipdb" ? 82 : 72;
+        const riskReduction = state.flags.highRiskIndicator ? 88 : 72;
+        const uncertaintyReduction = state.evidence.length === 0 ? 72 : 55;
+        const cost = id === "virustotal" ? 12 : id === "abuseipdb" ? 10 : 9;
+        const utilityBreakdown = { informationGain: infoGain, riskReduction, uncertaintyReduction, cost, health: healthAdjustment(tool) };
+        const utility = scoreUtility(infoGain, riskReduction, uncertaintyReduction, cost, utilityBreakdown.health);
+        candidates.push({ tool: id, input, rationale: "Enrich the observed indicator with a configured read-only reputation provider; treat the result as a signal, not proof.", goal: "indicator_enrichment", utility, utilityBreakdown, actionKey: key });
       }
     }
   }
@@ -259,7 +279,7 @@ export function reviewToolResult(action, result, error, context) {
 
 export function applyEvidenceToState(state, action, review) {
   state.visited.add(action.actionKey);
-  state.evidence.push({ tool: action.tool, goal: action.goal, rationale: action.rationale, utility: action.utility, review });
+  state.evidence.push({ tool: action.tool, goal: action.goal, rationale: action.rationale, utility: action.utility, utilityBreakdown: action.utilityBreakdown, review });
   const latest = state.evidence[state.evidence.length - 1];
   const toolId = action.tool;
   if (toolId === "virustotal" || toolId === "abuseipdb" || toolId === "urlscan") {
@@ -283,7 +303,7 @@ export function applyEvidenceToState(state, action, review) {
     }
     if (hypothesis.status === "supported" && !hypothesis.evidence.includes(toolId)) hypothesis.evidence.push(toolId);
   }
-  state.decisionLog.push({ step: state.evidence.length, selectedTool: toolId, utility: action.utility, goal: action.goal, rationale: action.rationale, resultStatus: review.status, resultCount: review.count });
+  state.decisionLog.push({ step: state.evidence.length, selectedTool: toolId, utility: action.utility, goal: action.goal, rationale: action.rationale, utilityBreakdown: action.utilityBreakdown, resultStatus: review.status, resultCount: review.count });
   return latest;
 }
 
