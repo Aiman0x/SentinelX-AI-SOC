@@ -7,6 +7,7 @@ import { consumeEventBatch, handleEventRoute, NormalizedSecurityEvent, runSchedu
 import { handleDetectionRoute } from "./detections";
 import { handleIncidentReportRoute } from "./incidentReports";
 import { handleThreatIntelRoute, runScheduledThreatIntelEnrichment } from "./threatIntel";
+import { applySecurityHeaders } from "./securityHeaders.mjs";
 // Detection, correlation and evidence processing is part of the event-ingestion runtime.
 export interface Env {
   ALLOWED_ORIGIN: string;
@@ -282,8 +283,7 @@ async function handleLogin(request: Request, env: Env, cors: HeadersInit): Promi
   });
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function routeRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") ?? "";
     const cors = corsHeaders(origin, env);
@@ -422,6 +422,21 @@ export default {
       return reply(payload, 200, cors);
     } catch {
       return reply({ error: "Could not reach upstream workflow" }, 502, cors);
+    }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return applySecurityHeaders(await routeRequest(request, env));
+    } catch {
+      const origin = request.headers.get("Origin") ?? "";
+      const headers = new Headers(corsHeaders(origin, env));
+      headers.set("Content-Type", "application/json; charset=utf-8");
+      headers.set("Cache-Control", "no-store");
+      const safeError = new Response(JSON.stringify({ error: "Internal server error" }), { status: 500, headers });
+      console.error("SentinelX Worker request failed", { path: new URL(request.url).pathname });
+      return applySecurityHeaders(safeError);
     }
   },
   async queue(batch: MessageBatch<NormalizedSecurityEvent>, env: Env): Promise<void> {
