@@ -5,7 +5,7 @@ import { isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mj
 
 type Severity = "critical"|"high"|"medium"|"low"|"info";
 type Env = { DB:D1Database };
-type Actor = { organization_id:string; role:string };
+type Actor = { id:string; organization_id:string; role:string };
 type EventRow = { id:string; org_id:string; event_id:string; source:string; event_type:string; severity:string; observed_at:string; host:string|null; source_ip:string|null; destination_ip:string|null; username:string|null; message:string; normalized_json:string; raw_json:string };
 type Rule = { id:string; rule_key:string; title:string; description:string; severity:Severity; confidence:number; rule_type:string; sigma_yaml:string|null; definition_json:string; mitre_json:string };
 const json=(v:unknown,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
@@ -238,6 +238,45 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
  if(!path.startsWith("/api/detections/")&&!path.startsWith("/api/incidents")&&!path.startsWith("/api/evidence")&&path!=="/api/alerts"&&path!=="/api/rules")return null;
  const actor=await currentUser(req,env as Parameters<typeof currentUser>[1]) as Actor|null;if(!actor)return json({error:"Authentication required."},401);
  const org=actor.organization_id;
+ if(path==="/api/detections/feedback/summary"&&req.method==="GET"){
+  const rows=await env.DB.prepare(
+   "WITH per_incident AS (SELECT rule_key,incident_id,MAX(CASE WHEN disposition='TRUE_POSITIVE' THEN 1 ELSE 0 END) tp,MAX(CASE WHEN disposition='FALSE_POSITIVE' THEN 1 ELSE 0 END) fp,MAX(CASE WHEN disposition='BENIGN_EXPECTED' THEN 1 ELSE 0 END) benign,MAX(CASE WHEN disposition='NEEDS_MORE_DATA' THEN 1 ELSE 0 END) needs FROM incident_feedback WHERE org_id=? GROUP BY rule_key,incident_id) " +
+   "SELECT rule_key,COUNT(*) labeled_incidents,SUM(CASE WHEN tp=1 AND fp=0 THEN 1 ELSE 0 END) true_positive,SUM(CASE WHEN fp=1 AND tp=0 THEN 1 ELSE 0 END) false_positive,SUM(CASE WHEN tp=1 AND fp=1 THEN 1 ELSE 0 END) conflicting,SUM(benign) benign_expected,SUM(needs) needs_more_data FROM per_incident GROUP BY rule_key ORDER BY labeled_incidents DESC,rule_key"
+  ).bind(org).all<Record<string,unknown>>();
+  const data=rows.results.map(row=>{
+   const tp=Number(row.true_positive||0),fp=Number(row.false_positive||0),reviewed=tp+fp;
+   const rate=reviewed?fp/reviewed:null;
+   return {...row,reviewed_incidents:reviewed,false_positive_rate:rate,precision_estimate:reviewed?tp/reviewed:null,review_recommended:reviewed>=5&&rate!==null&&rate>=0.3,metric_note:"Based on analyst-labelled incidents only; conflicting labels are excluded from TP/FP rates. Not a model probability."};
+  });
+  return json({data,source:"analyst_feedback",automaticRuleChanges:false});
+ }
+ const feedbackMatch=path.match(/^\\/api\\/incidents\\/([0-9a-f-]+)\\/feedback$/i);
+ if(feedbackMatch&&req.method==="GET"){
+  const incident=await env.DB.prepare("SELECT id FROM security_incidents WHERE org_id=? AND id=?").bind(org,feedbackMatch[1]).first();
+  if(!incident)return json({error:"Incident not found."},404);
+  const rows=await env.DB.prepare("SELECT f.id,f.disposition,f.notes,f.actor_id,f.created_at,f.updated_at,u.display_name AS analyst_name FROM incident_feedback f JOIN users u ON u.id=f.actor_id AND u.organization_id=f.org_id WHERE f.org_id=? AND f.incident_id=? ORDER BY f.updated_at DESC").bind(org,feedbackMatch[1]).all();
+  return json({data:rows.results,mine:rows.results.find((item:any)=>item.actor_id===actor.id)||null});
+ }
+ if(feedbackMatch&&req.method==="POST"){
+  const incident=await env.DB.prepare("SELECT id,detection_json FROM security_incidents WHERE org_id=? AND id=?").bind(org,feedbackMatch[1]).first<{id:string;detection_json:string}>();
+  if(!incident)return json({error:"Incident not found."},404);
+  let body:Record<string,unknown>;
+  try{body=await req.json() as Record<string,unknown>;}catch{return json({error:"Valid JSON is required."},400);}
+  const disposition=String(body.disposition||"");
+  if(!["TRUE_POSITIVE","FALSE_POSITIVE","BENIGN_EXPECTED","NEEDS_MORE_DATA"].includes(disposition))return json({error:"Choose a valid analyst disposition."},400);
+  const notes=typeof body.notes==="string"?body.notes.trim():"";
+  if(notes.length>2000)return json({error:"Feedback notes must be 2,000 characters or fewer."},400);
+  const detection=parse(incident.detection_json) as Record<string,unknown>;
+  const ruleKey=String(detection.ruleKey||"");
+  if(!ruleKey)return json({error:"Incident has no linked detection rule."},409);
+  await env.DB.prepare(
+   "INSERT INTO incident_feedback(id,org_id,incident_id,rule_key,actor_id,disposition,notes) VALUES(?,?,?,?,?,?,?) " +
+   "ON CONFLICT(org_id,incident_id,actor_id) DO UPDATE SET rule_key=excluded.rule_key,disposition=excluded.disposition,notes=excluded.notes,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+  ).bind(uuid(),org,incident.id,ruleKey,actor.id,disposition,notes).run();
+  await env.DB.prepare("INSERT INTO audit_logs(id,org_id,actor_id,actor_type,event_type,target_id,details,outcome) VALUES(?,?,?,?,?,?,?,?)")
+   .bind(uuid(),org,actor.id,"User","incident_feedback_saved",incident.id,"Analyst labelled "+ruleKey+" as "+disposition,"Success").run();
+  return json({saved:true,incidentId:incident.id,ruleKey,disposition,updatedAt:new Date().toISOString()});
+ }
  if((path==="/api/detections/rules"||path==="/api/rules")&&req.method==="GET"){const r=await env.DB.prepare("SELECT rule_key,title,description,enabled,severity,confidence,rule_type,sigma_yaml,mitre_json,created_at,updated_at FROM detection_rules WHERE org_id=? ORDER BY rule_key").bind(org).all();const builtinRules=[{ruleKey:"SX-AUTH-001",title:"Repeated Authentication Failures",severity:"high",mitre:["T1110"]},{ruleKey:"SX-AUTH-002",title:"Failed Logons Followed by Success",severity:"critical",mitre:["T1110","T1078"]},{ruleKey:"SX-AUTH-003",title:"Possible Password Spraying",severity:"high",mitre:["T1110"]},{ruleKey:"SX-END-001",title:"Suspicious Script Interpreter Activity",severity:"high",mitre:["T1059"]},{ruleKey:"SX-END-002",title:"Persistence-Related Configuration Change",severity:"high",mitre:["T1053"]},{ruleKey:"SX-END-003",title:"Unexpected Remote Service Logon",severity:"high",mitre:["T1021"]},{ruleKey:"SX-NET-001",title:"Potential Periodic Outbound Communication",severity:"medium",mitre:["T1071"]},{ruleKey:"SX-WIN-001",title:"Windows Security Audit Log Cleared",severity:"high",mitre:["T1070.001"]},{ruleKey:"SX-WIN-002",title:"Windows Service Installed",severity:"high",mitre:["T1543.003"]},{ruleKey:"SX-WIN-003",title:"Windows User Account Created",severity:"medium",mitre:["T1136.001"]},{ruleKey:"SX-WIN-004",title:"Windows Security Group Membership Changed",severity:"medium",mitre:["T1098"]},{ruleKey:"SX-WIN-005",title:"Privileged Group Membership Changed",severity:"high",mitre:["T1098"]}];return json({data:[...builtinRules,...r.results],builtinRules,customRules:r.results});}
  if(path==="/api/detections/rules"&&req.method==="POST"){
   if(!["owner","admin"].includes(actor.role))return json({error:"Admin permission required."},403);
