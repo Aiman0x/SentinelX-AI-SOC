@@ -7,7 +7,8 @@ const tools = [
   { id: "sysmon", health: "verified", query: { fields: ["limit","host","startTime","endTime","sinceMinutes","contains"].map(key => ({ key })) } },
   { id: "virustotal", health: "verified", query: { fields: [{key:"type"},{key:"indicator"}] } },
   { id: "abuseipdb", health: "unverified", query: { fields: [{key:"type"},{key:"indicator"}] } },
-  { id: "suricata", health: "failed", query: { fields: [{key:"limit"},{key:"contains"}] } }
+  { id: "suricata", health: "failed", query: { fields: [{key:"limit"},{key:"contains"}] } },
+  { id: "zeek", health: "verified", query: { fields: [{key:"limit"},{key:"contains"}] } }
 ];
 
 test("extracts case entities, time bounds, categories and public indicators", () => {
@@ -19,6 +20,10 @@ test("extracts case entities, time bounds, categories and public indicators", ()
   assert.equal(context.username, "alice");
   assert.equal(context.categories.auth, true);
   assert.equal(context.indicators.find(x => x.value === "8.8.8.8").isPublic, true);
+  const privateUrl = extractInvestigationContext("Check http://10.0.0.5/admin?token=secret", "");
+  const urlIndicator = privateUrl.indicators.find(x => x.type === "url");
+  assert.equal(urlIndicator.isPublic, false);
+  assert.equal(urlIndicator.value.includes("token="), false);
   assert.equal(context.startTime, "2026-11-30T06:50:00.000Z");
 });
 
@@ -47,7 +52,7 @@ test("replans after high-risk threat intelligence to prioritize network telemetr
   applyEvidenceToState(state, intelAction, review);
   assert.equal(state.flags.highRiskIndicator, true);
   const networkTools = tools.filter(x => ["suricata","zeek"].includes(x.id));
-  assert.equal(planNextAction(state, networkTools), null); // failed source is not trusted or selected
+  assert.equal(planNextAction(state, networkTools).tool, "zeek"); // failed source is skipped; verified alternative is selected
 });
 
 test("verifies host matches conservatively and records gaps", () => {
