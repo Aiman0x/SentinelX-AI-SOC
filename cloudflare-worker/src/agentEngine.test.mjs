@@ -64,6 +64,26 @@ test("verifies host matches conservatively and records gaps", () => {
   assert.ok(review.gaps.length > 0);
 });
 
+test("extracts entities from a manual prompt without a case record", () => {
+  const context = extractInvestigationContext("Investigate host WS-01 for user alice from 8.8.8.8", "");
+  assert.equal(context.host, "WS-01");
+  assert.equal(context.username, "alice");
+  assert.equal(context.sourceIp, "8.8.8.8");
+});
+
+test("reuses cached threat intelligence and avoids duplicate provider calls", () => {
+  const cached = {
+    indicator: "8.8.8.8", status: "complete", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    providers: { assessment: { level: "high_risk_signal" } }
+  };
+  const context = extractInvestigationContext("Investigate 8.8.8.8", JSON.stringify({ cachedThreatIntelligence: [cached] }));
+  const state = createInvestigationState(context);
+  assert.equal(state.flags.highRiskIndicator, true);
+  assert.equal(state.hypotheses.find(item => item.id === "known_indicator").status, "supported");
+  const intelTools = tools.filter(tool => ["virustotal", "abuseipdb"].includes(tool.id));
+  assert.equal(planNextAction(state, intelTools), null);
+});
+
 test("stop conditions and deterministic conclusion are explicit", () => {
   const context = extractInvestigationContext("Investigate a suspicious host", "");
   const state = createInvestigationState(context, Date.now() - 50_000);
