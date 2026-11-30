@@ -40,6 +40,7 @@ export function isPublicIpAddress(value) {
 
   // Only global-unicast 2000::/3 is eligible for external lookups.
   if ((words[0] & 0xe000) !== 0x2000) return false;
+  if (words[0] === 0x2000 && words[1] <= 0x01ff) return false; // protocol assignments
   if (words[0] === 0x2001 && words[1] === 0x0db8) return false; // documentation
   if (words[0] === 0x2001 && words[1] === 0x0000) return false; // Teredo
   if (words[0] === 0x2001 && words[1] === 0x0002 && words[2] === 0) return false; // benchmarking
