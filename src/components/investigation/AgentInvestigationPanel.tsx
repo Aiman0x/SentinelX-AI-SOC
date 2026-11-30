@@ -200,7 +200,7 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
         <h3 className="label">Matched event timeline</h3>
         <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
           {result.timeline.map((item, index) => <div key={(item.eventId || item.time || "event") + "-" + item.source + "-" + index} className="rounded border border-sx-line px-2 py-2 text-[10px]">
-            <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.eventType}</span><span className="text-sx-mute">{item.time || "Time unavailable"} · {item.source}</span></div>
+            <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.eventType}</span><span className="text-sx-mute">{item.time || "Time unavailable"} · {item.source}</span><span className={item.verified ? "text-sx-gold" : "text-sx-mute"}>{item.verified ? "Corroborated" : "Original · unverified"}</span></div>
             <p className="mt-1 text-sx-mute">{[item.host ? "Host " + item.host : "", item.username ? "User " + item.username : "", item.sourceIp ? "Source " + item.sourceIp : "", item.destinationIp ? "Destination " + item.destinationIp : "", item.process ? "Process " + item.process : "", item.finding ? "Finding " + item.finding : ""].filter(Boolean).join(" · ")}</p>
             {item.categories.length > 0 && <p className="mt-1 text-sx-gold">{item.categories.join(" · ")}</p>}
           </div>)}
