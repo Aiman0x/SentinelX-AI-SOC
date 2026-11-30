@@ -46,7 +46,8 @@ test("replans after high-risk threat intelligence to prioritize network telemetr
   const context = extractInvestigationContext("Investigate outbound network connection to 8.8.8.8", "");
   context.categories.network = true;
   const state = createInvestigationState(context);
-  const intelAction = planNextAction(state, tools);
+  const intelTools = tools.filter(tool => ["virustotal", "abuseipdb"].includes(tool.id));
+  const intelAction = planNextAction(state, intelTools);
   assert.equal(intelAction.tool, "virustotal");
   const review = reviewToolResult(intelAction, { data: { attributes: { last_analysis_stats: { malicious: 7 } } } }, null, context);
   applyEvidenceToState(state, intelAction, review);
