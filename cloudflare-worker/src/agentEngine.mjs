@@ -301,7 +301,7 @@ export function reviewToolResult(action, result, error, context) {
     const ipMatch = [context.sourceIp, context.destinationIp].filter(Boolean).some(ip => rowText.includes(String(ip).toLowerCase()));
     if (hostMatch || userMatch || ipMatch) {
       const timeValue = item.observed_at ?? item.timestamp ?? item.time;
-      const eventTime = typeof timeValue === "string" || typeof timeValue === "number" ? Date.parse(timeValue) : Number.NaN;
+      const eventTime = typeof timeValue === "number" ? timeValue : typeof timeValue === "string" ? Date.parse(timeValue) : Number.NaN;
       const windowStart = context.startTime ? Date.parse(context.startTime) : Number.NaN;
       const windowEnd = context.endTime ? Date.parse(context.endTime) : Number.NaN;
       if (Number.isFinite(windowStart) && Number.isFinite(windowEnd) && Number.isFinite(eventTime)) {
