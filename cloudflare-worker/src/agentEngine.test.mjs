@@ -95,6 +95,18 @@ test("reuses cached threat intelligence and avoids duplicate provider calls", ()
   assert.equal(planNextAction(state, intelTools), null);
 });
 
+test("extracts provider country ASN and network owner without calling them attacker identity", () => {
+  const context = extractInvestigationContext("Investigate 8.8.8.8", "");
+  const action = { tool: "virustotal", input: { type: "ip", indicator: "8.8.8.8" }, goal: "indicator_enrichment", rationale: "test", utility: 70, actionKey: "vt" };
+  const review = reviewToolResult(action, { data: { attributes: { country: "US", asn: 15169, as_owner: "Google LLC", network: "8.8.8.0/24", last_analysis_stats: { malicious: 0, suspicious: 0 } } } }, null, context);
+  assert.equal(review.status, "partial");
+  assert.equal(review.metadata.country, "US");
+  assert.equal(review.metadata.asn, 15169);
+  assert.equal(review.metadata.networkOwner, "Google LLC");
+  assert.equal(review.threatIntelLevel, "no_strong_negative_signal");
+  assert.match(review.gaps.join(" "), /does not establish who operated/i);
+});
+
 test("does not mark matching entities as consistent when events are outside the incident window", () => {
   const context = extractInvestigationContext("Investigate DESKTOP-01", JSON.stringify({ incident: { host: "DESKTOP-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
   const action = { tool: "windows_security", input: {}, goal: "cross_source_correlation", rationale: "test", utility: 80, actionKey: "x" };
