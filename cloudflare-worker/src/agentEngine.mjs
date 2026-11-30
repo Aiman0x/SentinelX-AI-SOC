@@ -54,6 +54,17 @@ function addMinutes(value, minutes) {
   return Number.isFinite(timestamp) ? new Date(timestamp + minutes * 60_000).toISOString() : null;
 }
 
+function normalizeSourceName(value) {
+  const raw = stringValue(value);
+  const sourceText = normalizeText(raw);
+  if (sourceText.includes("windows")) return "windows_security";
+  if (sourceText.includes("wazuh")) return "wazuh";
+  if (sourceText.includes("sysmon")) return "sysmon";
+  if (sourceText.includes("suricata")) return "suricata";
+  if (sourceText.includes("zeek")) return "zeek";
+  return raw ?? "case_linked_event";
+}
+
 export function extractInvestigationContext(prompt, caseContext) {
   const parsed = parseContext(caseContext);
   const incident = safeObject(parsed.incident);
@@ -89,16 +100,37 @@ export function extractInvestigationContext(prompt, caseContext) {
   const auth = /auth|logon|login|password|4624|4625|failed_login|brute.force|spray/.test(lowered);
   const process = /process|powershell|command.line|script|sysmon|wscript|cscript|mshta|encodedcommand/.test(lowered);
   const privilege = /privilege|administrator|admin.group|group.membership|4672|4728|4732|4756|4720/.test(lowered);
-  const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp);
+  const network = /network|connection|dns|suricata|zeek|beacon|outbound|inbound|c2|source.ip|destination.ip/.test(lowered) || Boolean(sourceIp || destinationIp) || indicators.some(item => ["ip", "url", "domain"].includes(item.type));
   const malware = /malware|virus|yara|clamav|file.hash|sha256|sha1|md5|ransomware/.test(lowered) || indicators.some(item => item.type === "hash");
-  const sourceRaw = stringValue(firstEvent.source) ?? stringValue(incident.source) ?? stringValue(parsed.source);
-  const sourceText = normalizeText(sourceRaw);
-  const source = sourceText.includes("windows") ? "windows_security"
-    : sourceText.includes("wazuh") ? "wazuh"
-    : sourceText.includes("sysmon") ? "sysmon"
-    : sourceText.includes("suricata") ? "suricata"
-    : sourceText.includes("zeek") ? "zeek" : sourceRaw;
-  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp ?? indicators.find(item => item.type === "ip")?.value ?? null) : null;
+  const source = normalizeSourceName(firstEvent.source ?? incident.source ?? parsed.source);
+  const queryContains = process ? "powershell" : privilege ? "group" : auth ? "logon" : network ? (sourceIp ?? destinationIp ?? indicators.find(item => item.type === "ip")?.value ?? indicators.find(item => ["url", "domain"].includes(item.type))?.value ?? null) : null;
+  const initialEvents = events.slice(0, 10).map(event => {
+    const item = safeObject(event);
+    let normalized = {};
+    try { normalized = typeof item.normalized_json === "string" ? safeObject(JSON.parse(item.normalized_json)) : safeObject(item.normalized_json); } catch { normalized = {}; }
+    const eventType = stringValue(item.event_type) ?? stringValue(item.type) ?? "unknown";
+    const sourceName = normalizeSourceName(item.source);
+    const eventSignalText = normalizeText([eventType, item.message, item.normalized_json].filter(Boolean).join(" "));
+    const categories = [];
+    if (/fail|4625|failed_login/.test(eventSignalText)) categories.push("auth_failure");
+    if (/success|4624|successful_login/.test(eventSignalText)) categories.push("auth_success");
+    if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventSignalText)) categories.push("suspicious_execution");
+    if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventSignalText)) categories.push("privilege_change");
+    if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventSignalText)) categories.push("malware_finding");
+    if (["suricata", "zeek"].includes(sourceName) || item.source_ip || item.destination_ip) categories.push("network_activity");
+    const timeValue = item.observed_at ?? item.timestamp ?? item.time;
+    const time = Number.isFinite(eventTimestamp(timeValue)) ? new Date(eventTimestamp(timeValue)).toISOString() : null;
+    return {
+      time, source: sourceName, eventType, eventId: stringValue(item.event_id ?? item.eventId),
+      host: stringValue(item.host ?? normalized.host), username: stringValue(item.username ?? normalized.username),
+      sourceIp: normalizeIpAddress(item.source_ip ?? normalized.source_ip),
+      destinationIp: normalizeIpAddress(item.destination_ip ?? normalized.destination_ip),
+      process: stringValue(normalized.process_name ?? normalized.processName ?? normalized.process),
+      parentProcess: stringValue(normalized.parent_process_name ?? normalized.parentProcessName ?? normalized.parent_process),
+      finding: stringValue(normalized.signature ?? normalized.ruleName ?? normalized.finding),
+      categories, verified: false, verificationNote: "Original case-linked event; independent corroboration not yet established."
+    };
+  });
   const hypotheses = [];
   if (auth) {
     hypotheses.push({ id: "credential_attack", label: "Brute force or password spraying", status: "unassessed", confidence: "low" });
@@ -120,7 +152,7 @@ export function extractInvestigationContext(prompt, caseContext) {
     riskLabel: stringValue(incident.risk_label) ?? stringValue(parsed.riskLabel),
     ruleKey: stringValue(incident.rule_key) ?? stringValue(parsed.ruleKey),
     host, username, sourceIp, destinationIp, eventId, source, firstSeen, lastSeen, startTime, endTime,
-    eventTypes, eventText, indicators, queryContains,
+    eventTypes, eventText, indicators, queryContains, initialEvents,
     cachedThreatIntel: asArray(parsed.cachedThreatIntelligence).filter(item => {
       const payload = safeObject(item);
       const expiresAt = typeof payload.expiresAt === "string" ? Date.parse(payload.expiresAt) : Number.NaN;
@@ -177,13 +209,17 @@ export function createInvestigationState(context, startedAt = Date.now()) {
     visited: new Set(),
     evidence: [],
     decisionLog: [],
+    timeline: context.initialEvents.slice(0, 10),
+    attackChain: [],
+    rootCause: { summary: "No root cause established from independently matched telemetry yet.", confidence: "low", corroboratingSources: 0, timelineEvents: 0, caveats: ["Original case-linked events are shown as uncorroborated context until matched by a read-only source."] },
     hypotheses: context.hypotheses.map(item => ({ ...item, evidence: [] })),
     flags: {
       highRiskIndicator: context.cachedThreatIntel.some(item => {
         const assessment = safeObject(safeObject(safeObject(item).providers).assessment);
         return ["high_risk_signal", "suspicious_signal"].includes(String(assessment.level ?? ""));
       }),
-      processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, malwareObserved: false, networkEvidenceFound: false
+      processObserved: false, authEventsFound: false, authSuccessFound: false, accountCompromiseSequence: false,
+      privilegeObserved: false, malwareObserved: false, networkEvidenceFound: false
     },
     stopReason: null
   };
@@ -358,6 +394,7 @@ export function reviewToolResult(action, result, error, context) {
   let processExecution = false;
   let privilegeChange = false;
   let malwareFinding = false;
+  const matchedEvents = [];
   for (const row of rows) {
     const item = safeObject(row);
     const hostValue = item.host ?? item.hostname ?? item.computer_name;
@@ -369,7 +406,7 @@ export function reviewToolResult(action, result, error, context) {
     if (hostMatch || userMatch || ipMatch) {
       entityMatches++;
       const timeValue = item.observed_at ?? item.observedAt ?? item.timestamp ?? item.time;
-      const eventTime = typeof timeValue === "number" ? timeValue : typeof timeValue === "string" ? Date.parse(timeValue) : Number.NaN;
+      const eventTime = eventTimestamp(timeValue);
       const windowStart = context.startTime ? Date.parse(context.startTime) : Number.NaN;
       const windowEnd = context.endTime ? Date.parse(context.endTime) : Number.NaN;
       if (Number.isFinite(windowStart) && Number.isFinite(windowEnd) && Number.isFinite(eventTime)) {
@@ -380,11 +417,30 @@ export function reviewToolResult(action, result, error, context) {
       }
       matches++;
       const eventText = normalizeText([item.event_type, item.eventType, item.type, item.message, item.event_id, item.eventId, item.process_name, item.processName, item.process, item.parentProcess, item.command_line, item.commandLine, item.finding, item.filePath, item.fileHash].filter(Boolean).join(" "));
-      if (/fail|4625|failed_login/.test(eventText)) authFailures = true;
-      if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
-      if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
-      if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) privilegeChange = true;
-      if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventText)) malwareFinding = true;
+      const categories = [];
+      if (/fail|4625|failed_login/.test(eventText)) { authFailures = true; categories.push("auth_failure"); }
+      if (/success|4624|successful_login/.test(eventText)) { authSuccess = true; categories.push("auth_success"); }
+      if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) { processExecution = true; categories.push("suspicious_execution"); }
+      if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) { privilegeChange = true; categories.push("privilege_change"); }
+      if (/malware|infected|quarantined|yara|clamav|virus|trojan|ransomware|threat_detected|malicious_file/.test(eventText)) { malwareFinding = true; categories.push("malware_finding"); }
+      if (["suricata", "zeek"].includes(action.tool)) categories.push("network_activity");
+      matchedEvents.push({
+        time: Number.isFinite(eventTime) ? new Date(eventTime).toISOString() : null,
+        verified: true,
+        verificationNote: "Entity and investigation time-window match established by a read-only connector query.",
+        source: stringValue(item.source) ?? action.tool,
+        eventType: stringValue(item.event_type ?? item.eventType ?? item.type) ?? "unknown",
+        eventId: stringValue(item.event_id ?? item.eventId),
+        host: stringValue(hostValue),
+        username: stringValue(userValue),
+        sourceIp: normalizeIpAddress(item.source_ip ?? item.sourceIp ?? item.src_ip ?? item.ip),
+        destinationIp: normalizeIpAddress(item.destination_ip ?? item.destinationIp ?? item.dst_ip),
+        process: stringValue(item.process_name ?? item.processName ?? item.process),
+        parentProcess: stringValue(item.parentProcess ?? item.parent_process),
+        finding: stringValue(item.finding ?? item.signature ?? item.ruleName),
+        categories
+      });
+      if (matchedEvents.length >= 50) break;
     }
   }
   const exact = matches > 0;
@@ -414,7 +470,80 @@ export function reviewToolResult(action, result, error, context) {
       : entityMatches ? ["Matching entities were present, but time-window verification was incomplete."] : ["No exact host, account or IP match was found in returned rows."],
     contradictions: [],
     count,
-    signals
+    signals,
+    matchedEvents
+  };
+}
+
+function eventTimestamp(value) {
+  if (typeof value === "number") return Math.abs(value) <= 8.64e15 ? value : Number.NaN;
+  if (typeof value === "string") {
+    if (/^\d{10}$/.test(value)) return Number(value) * 1000;
+    if (/^\d{13}$/.test(value)) return Number(value);
+    return Date.parse(value);
+  }
+  return Number.NaN;
+}
+
+function hasFailureThenSuccess(timeline) {
+  const failures = timeline.filter(item => item.verified === true && item.categories.includes("auth_failure") && item.username && Number.isFinite(eventTimestamp(item.time)));
+  const successes = timeline.filter(item => item.verified === true && item.categories.includes("auth_success") && item.username && Number.isFinite(eventTimestamp(item.time)));
+  return successes.some(success => failures.some(failure =>
+    normalizeText(failure.username) === normalizeText(success.username) &&
+    (!failure.host || !success.host || normalizeText(failure.host) === normalizeText(success.host)) &&
+    eventTimestamp(failure.time) < eventTimestamp(success.time)
+  ));
+}
+
+function buildAttackChain(timeline) {
+  const ordered = [...timeline].sort((a, b) => eventTimestamp(a.time) - eventTimestamp(b.time));
+  const chain = [];
+  const add = (key, label) => { if (!chain.some(item => item.key === key)) chain.push({ key, label }); };
+  for (const event of ordered) {
+    for (const category of event.categories) {
+      if (category === "auth_failure") add(category, "Credential access attempts");
+      else if (category === "auth_success") add(category, "Successful authentication");
+      else if (category === "privilege_change") add(category, "Privilege or group change");
+      else if (category === "suspicious_execution") add(category, "Suspicious process or script execution");
+      else if (category === "malware_finding") add(category, "Malware or file detection");
+      else if (category === "network_activity") add(category, "Correlated network activity");
+    }
+  }
+  return chain;
+}
+
+function deriveRootCause(timeline, evidence) {
+  const verifiedTimeline = timeline.filter(item => item.verified === true);
+  const categories = new Set(verifiedTimeline.flatMap(item => item.categories));
+  const accountSequence = hasFailureThenSuccess(verifiedTimeline);
+  const distinctSources = new Set(evidence.filter(item => item.review?.status === "consistent").map(item => item.tool)).size;
+  let summary = "A single root cause is not established from the available evidence. Continue collecting independent telemetry and validate the original alert.";
+  let confidence = "low";
+  if (accountSequence) {
+    summary = "Possible credential-based account compromise: failed authentication attempts were followed by a successful logon for the same account. This is a suspicious sequence, not proof that the account was taken over.";
+    confidence = distinctSources >= 2 ? "high" : "moderate";
+  } else if (categories.has("malware_finding")) {
+    summary = "A malware or file-detection finding was observed on the matched host. The initial delivery vector and whether execution succeeded remain unverified.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("privilege_change")) {
+    summary = "A privilege or group-membership change was observed. The authorization context and whether it followed a compromise remain unverified.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("suspicious_execution")) {
+    summary = "Suspicious process or script execution was observed. Review the parent process, command line and initiating account to determine the likely entry point.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("network_activity")) {
+    summary = "A network telemetry source returned activity matching the incident context. Reputation and network ownership can guide triage, but malicious communication is not confirmed.";
+    confidence = distinctSources >= 2 ? "moderate" : "low";
+  } else if (categories.has("auth_failure")) {
+    summary = "Failed authentication activity was observed, but a successful follow-on logon or account compromise was not established.";
+    confidence = "low";
+  }
+  return {
+    summary,
+    confidence,
+    corroboratingSources: distinctSources,
+    timelineEvents: verifiedTimeline.length,
+    caveats: ["Root-cause confidence is qualitative, not a probability.", "Missing or delayed telemetry can change the interpretation."]
   };
 }
 
@@ -423,6 +552,24 @@ export function applyEvidenceToState(state, action, review) {
   state.evidence.push({ tool: action.tool, goal: action.goal, indicator: action.input?.indicator ?? null, rationale: action.rationale, utility: action.utility, utilityBreakdown: action.utilityBreakdown, review });
   const latest = state.evidence[state.evidence.length - 1];
   const toolId = action.tool;
+  for (const event of asArray(review.matchedEvents)) {
+    const item = safeObject(event);
+    const eventKey = item.eventId ? "id:" + item.source + ":" + item.eventId : [item.time, item.source, item.eventType, item.host, item.username, item.sourceIp, item.destinationIp].join("|");
+    const existingIndex = state.timeline.findIndex(existing => (existing.eventId ? "id:" + existing.source + ":" + existing.eventId : [existing.time, existing.source, existing.eventType, existing.host, existing.username, existing.sourceIp, existing.destinationIp].join("|")) === eventKey);
+    if (existingIndex < 0) state.timeline.push(item);
+    else if (item.verified === true && state.timeline[existingIndex].verified !== true) state.timeline[existingIndex] = { ...state.timeline[existingIndex], ...item };
+  }
+  state.timeline.sort((a, b) => {
+    const left = eventTimestamp(a.time), right = eventTimestamp(b.time);
+    if (!Number.isFinite(left) && !Number.isFinite(right)) return 0;
+    if (!Number.isFinite(left)) return 1;
+    if (!Number.isFinite(right)) return -1;
+    return left - right;
+  });
+  if (state.timeline.length > 100) state.timeline = state.timeline.slice(-100);
+  state.attackChain = buildAttackChain(state.timeline.filter(item => item.verified === true));
+  state.flags.accountCompromiseSequence = hasFailureThenSuccess(state.timeline);
+  state.rootCause = deriveRootCause(state.timeline, state.evidence);
   if (toolId === "virustotal" || toolId === "abuseipdb" || toolId === "urlscan") {
     if (review.threatIntelLevel === "high_risk_signal") state.flags.highRiskIndicator = true;
     if (review.threatIntelLevel === "suspicious_signal") state.flags.highRiskIndicator = true;
@@ -440,8 +587,8 @@ export function applyEvidenceToState(state, action, review) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "credential_attack" && state.flags.authEventsFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
-    } else if (hypothesis.id === "account_compromise" && state.flags.authEventsFound && state.flags.authSuccessFound) {
-      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "account_compromise" && state.flags.accountCompromiseSequence) {
+      hypothesis.status = "supported"; hypothesis.confidence = state.rootCause.confidence || "moderate";
     } else if (hypothesis.id === "suspicious_execution" && state.flags.processObserved) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "privilege_change" && state.flags.privilegeObserved) {
@@ -513,6 +660,31 @@ export function deterministicConclusion(state) {
     }
     lines.push("- Provider country is not the precise physical location of the operator; provider ownership does not identify the attacker.");
   }
+  lines.push("", "Root-cause assessment:");
+  lines.push("- " + String(state.rootCause?.summary ?? "No root cause established."));
+  lines.push("- Qualitative confidence: " + String(state.rootCause?.confidence ?? "low") + "; corroborating sources: " + String(state.rootCause?.corroboratingSources ?? 0) + ".");
+  if (state.attackChain.length) {
+    lines.push("", "Observed attack progression (ordered by event time where available):");
+    state.attackChain.forEach((item, index) => lines.push((index + 1) + ". " + item.label));
+  }
+  if (state.timeline.length) {
+    lines.push("", "Matched event timeline:");
+    for (const event of state.timeline.slice(0, 15)) {
+      const parts = [
+        event.time || "time unavailable",
+        event.verified === true ? "matched telemetry" : "original case event; uncorroborated",
+        event.source || "source unknown",
+        event.eventType || "event",
+        event.host ? "host " + event.host : "",
+        event.username ? "user " + event.username : "",
+        event.sourceIp ? "source IP " + event.sourceIp : "",
+        event.destinationIp ? "destination IP " + event.destinationIp : "",
+        event.categories?.length ? event.categories.join(", ") : ""
+      ].filter(Boolean);
+      lines.push("- " + parts.join(" | "));
+    }
+  }
+  lines.push("- Timeline contains matched event summaries only; it does not prove the full attack chain or initial access vector.");
   if (context.cachedThreatIntel.length) {
     lines.push("", "Previously consented workspace threat intelligence:");
     for (const item of context.cachedThreatIntel.slice(0, 5)) {

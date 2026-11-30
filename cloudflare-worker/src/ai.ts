@@ -544,7 +544,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
       const buildRunPayload = (status: string, conclusion = "", assessment?: Record<string, unknown>) => ({
         runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
         status, engineMode, provider: selectedProvider, model: selectedModel, llmExplanationUsed,
-        plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion, llmExplanation,
+        plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, timeline: state.timeline, attackChain: state.attackChain, rootCause: state.rootCause, steps: evidence, conclusion, llmExplanation,
         toolCalls: toolAttempts, maxSteps, maxDurationMs, retries: retryCount, stopReason: state.stopReason,
         ...(assessment ? { evidenceAssessment: assessment } : {}),
         accessMode: "read_only", generatedAt: new Date().toISOString(),
@@ -657,7 +657,7 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         }), runAuditId, actor.organization_id).run();
       return json({
         runId: runAuditId, caseId: caseId || null, agent: "SentinelX Autonomous SOC Agent v2",
-        engineMode, plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, steps: evidence, conclusion, llmExplanation,
+        engineMode, plan, hypotheses: state.hypotheses, decisionLog: state.decisionLog, timeline: state.timeline, attackChain: state.attackChain, rootCause: state.rootCause, steps: evidence, conclusion, llmExplanation,
         provider: selectedProvider, model: selectedModel, llmExplanationUsed,
         toolCalls: toolAttempts, maxSteps, retries: retryCount, stopReason: state.stopReason,
         evidenceAssessment, accessMode: "read_only", attemptedFallbacks, persisted: persistedStatus === "completed", ...(persistenceIssue ? { persistenceIssue } : {}),

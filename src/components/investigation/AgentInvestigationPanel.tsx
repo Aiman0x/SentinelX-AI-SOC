@@ -27,6 +27,9 @@ type AgentResult = {
   plan: string[];
   hypotheses?: { id: string; label: string; status: string; confidence: string; evidence?: string[] }[];
   decisionLog?: Record<string, unknown>[];
+  timeline?: { time: string | null; source: string; eventType: string; eventId: string | null; host: string | null; username: string | null; sourceIp: string | null; destinationIp: string | null; process: string | null; parentProcess: string | null; finding: string | null; categories: string[]; verified?: boolean; verificationNote?: string }[];
+  attackChain?: { key: string; label: string }[];
+  rootCause?: { summary: string; confidence: string; corroboratingSources: number; timelineEvents: number; caveats: string[] };
   steps: AgentStep[];
   conclusion: string;
   llmExplanation?: string;
@@ -183,6 +186,26 @@ export function AgentInvestigationPanel({ caseId }: { caseId?: string }) {
           </div>
         </div>
       )}
+      {result.rootCause && <div className="rounded border border-sx-line p-3">
+        <h3 className="label">Root-cause assessment</h3>
+        <p className="mt-1 text-xs leading-5">{result.rootCause.summary}</p>
+        <p className="mt-1 text-[10px] text-sx-mute">Qualitative confidence: {result.rootCause.confidence} · Corroborating sources: {result.rootCause.corroboratingSources} · Matched timeline events: {result.rootCause.timelineEvents}</p>
+        {result.rootCause.caveats?.map((item, index) => <p key={index} className="mt-1 text-[10px] text-sx-mute">• {item}</p>)}
+      </div>}
+      {result.attackChain && result.attackChain.length > 0 && <div>
+        <h3 className="label">Observed attack progression</h3>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs">{result.attackChain.map(item => <li key={item.key}>{item.label}</li>)}</ol>
+      </div>}
+      {result.timeline && result.timeline.length > 0 && <div>
+        <h3 className="label">Matched event timeline</h3>
+        <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
+          {result.timeline.map((item, index) => <div key={(item.eventId || item.time || "event") + "-" + item.source + "-" + index} className="rounded border border-sx-line px-2 py-2 text-[10px]">
+            <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{item.eventType}</span><span className="text-sx-mute">{item.time || "Time unavailable"} · {item.source}</span><span className={item.verified ? "text-sx-gold" : "text-sx-mute"}>{item.verified ? "Corroborated" : "Original · unverified"}</span></div>
+            <p className="mt-1 text-sx-mute">{[item.host ? "Host " + item.host : "", item.username ? "User " + item.username : "", item.sourceIp ? "Source " + item.sourceIp : "", item.destinationIp ? "Destination " + item.destinationIp : "", item.process ? "Process " + item.process : "", item.finding ? "Finding " + item.finding : ""].filter(Boolean).join(" · ")}</p>
+            {item.categories.length > 0 && <p className="mt-1 text-sx-gold">{item.categories.join(" · ")}</p>}
+          </div>)}
+        </div>
+      </div>}
       <div><h3 className="label">Deterministic assessment</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.conclusion}</p></div>
       {result.llmExplanation && <div><h3 className="label">Optional AI explanation</h3><p className="mt-1 whitespace-pre-wrap text-xs leading-5">{result.llmExplanation}</p><p className="mt-1 text-[10px] text-sx-mute">Narrative layer only; the code-driven findings and evidence review above remain authoritative.</p></div>}
       {result.llmExplanationIssue && <p className="text-[10px] text-sx-warn">{result.llmExplanationIssue}</p>}
