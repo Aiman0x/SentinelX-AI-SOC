@@ -391,9 +391,13 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
         if (legacy) {
           let payload: Record<string, unknown> = {};
           try { payload = JSON.parse(String(legacy.payload_json || "{}")); } catch { /* malformed legacy payload remains unavailable */ }
+          const compact = (value: unknown, max: number) => {
+            if (typeof value === "string") return value.slice(0, max);
+            try { return JSON.stringify(value ?? null).slice(0, max); } catch { return "[unavailable]"; }
+          };
           caseContext = JSON.stringify({
             recordType: "legacy_case_record",
-            caseId: legacy.case_id, title: legacy.title, source: legacy.source, severity: legacy.severity,
+            caseId: legacy.case_id, title: compact(legacy.title, 200), source: legacy.source, severity: legacy.severity,
             status: legacy.status, sourceSchema: legacy.source_schema, createdAt: legacy.created_at,
             updatedAt: legacy.updated_at,
             eventType: payload["Source Type"] ?? payload.event_type ?? legacy.source ?? null,
@@ -404,9 +408,9 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
             host: payload.host ?? payload["Asset ID"] ?? null,
             username: payload.username ?? null,
             sourceIp: payload.source_ip ?? null,
-            rawEvidence: payload["Raw Evidence"] ?? payload.event_data ?? null,
-            normalizedAlert: payload["Normalized Alert"] ?? payload.event_data ?? null
-          }).slice(0, 12000);
+            rawEvidence: compact(payload["Raw Evidence"] ?? payload.event_data, 1800),
+            normalizedAlert: compact(payload["Normalized Alert"] ?? payload.event_data, 1800)
+          });
         } else {
           const incident = await env.DB.prepare("SELECT id,title,description,severity,status,confidence,first_seen,last_seen,event_count,host,username,source_ip,incident_key FROM security_incidents WHERE org_id=? AND id=?")
             .bind(actor.organization_id, caseId).first<Record<string, unknown>>();
@@ -434,15 +438,34 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
               const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
               const expiresAt = typeof payload.expiresAt === "string" ? Date.parse(payload.expiresAt) : Number.NaN;
               if (payload.status !== "complete" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return [];
-              return [payload];
+              const providers = payload.providers && typeof payload.providers === "object" ? payload.providers as Record<string, unknown> : {};
+              const assessment = providers.assessment && typeof providers.assessment === "object" ? providers.assessment : {};
+              return [{ indicator: payload.indicator, status: payload.status, expiresAt: payload.expiresAt, enrichedAt: payload.enrichedAt, providers: { assessment } }];
             } catch { return []; }
           });
+          const boundedIncident = {
+            id: incident.id, title: String(incident.title ?? "").slice(0, 200),
+            description: String(incident.description ?? "").slice(0, 500), severity: incident.severity,
+            status: incident.status, confidence: incident.confidence, first_seen: incident.first_seen,
+            last_seen: incident.last_seen, event_count: incident.event_count, host: incident.host,
+            username: incident.username, source_ip: incident.source_ip, incident_key: incident.incident_key
+          };
+          const boundedEvents = (events.results as Array<Record<string, unknown>>).slice(0, 10).map(event => ({
+            event_id: event.event_id, source: event.source, event_type: event.event_type, severity: event.severity,
+            observed_at: event.observed_at, host: event.host, username: event.username,
+            source_ip: event.source_ip, destination_ip: event.destination_ip,
+            message: String(event.message ?? "").slice(0, 250),
+            normalized_json: String(event.normalized_json ?? "").slice(0, 350)
+          }));
+          const boundedEvidence = (evidenceRows.results as Array<Record<string, unknown>>).slice(0, 5).map(item => ({
+            id: item.id, evidence_type: item.evidence_type, captured_at: item.captured_at,
+            sha256: item.sha256, payload_json: String(item.payload_json ?? "").slice(0, 250)
+          }));
           caseContext = JSON.stringify({
-            recordType: "rule_based_detection_incident", incident,
-            cachedThreatIntelligence: cachedThreatIntel,
-            linkedEvents: events.results,
-            evidenceSnapshots: evidenceRows.results
-          }).slice(0, 12000);
+            recordType: "rule_based_detection_incident", incident: boundedIncident,
+            cachedThreatIntelligence: cachedThreatIntel.slice(0, 5),
+            linkedEvents: boundedEvents, evidenceSnapshots: boundedEvidence
+          });
         }
       }
 
