@@ -104,6 +104,7 @@ export function extractInvestigationContext(prompt, caseContext) {
   }
   if (process) hypotheses.push({ id: "suspicious_execution", label: "Suspicious script or process execution", status: "unassessed", confidence: "low" });
   if (privilege) hypotheses.push({ id: "privilege_change", label: "Unauthorized privilege or group change", status: "unassessed", confidence: "low" });
+  if (malware) hypotheses.push({ id: "malware_artifact", label: "Malicious file or malware artifact", status: "unassessed", confidence: "low" });
   if (network) hypotheses.push({ id: "malicious_network", label: "Suspicious external network activity", status: "unassessed", confidence: "low" });
   if (indicators.length) hypotheses.push({ id: "known_indicator", label: "Indicator has external threat reputation", status: "unassessed", confidence: "low" });
   if (!hypotheses.length) hypotheses.push({ id: "suspicious_activity", label: "The supplied activity represents a security incident", status: "unassessed", confidence: "low" });
@@ -180,7 +181,7 @@ export function createInvestigationState(context, startedAt = Date.now()) {
         const assessment = safeObject(safeObject(safeObject(item).providers).assessment);
         return ["high_risk_signal", "suspicious_signal"].includes(String(assessment.level ?? ""));
       }),
-      processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, networkEvidenceFound: false
+      processObserved: false, authEventsFound: false, authSuccessFound: false, privilegeObserved: false, malwareObserved: false, networkEvidenceFound: false
     },
     stopReason: null
   };
@@ -355,6 +356,7 @@ export function reviewToolResult(action, result, error, context) {
   let authSuccess = false;
   let processExecution = false;
   let privilegeChange = false;
+  let malwareFinding = false;
   for (const row of rows) {
     const item = safeObject(row);
     const hostValue = item.host ?? item.hostname ?? item.computer_name;
@@ -381,6 +383,7 @@ export function reviewToolResult(action, result, error, context) {
       if (/success|4624|successful_login/.test(eventText)) authSuccess = true;
       if (/powershell|wscript|cscript|mshta|scriptblock|process_create|4688|4104/.test(eventText)) processExecution = true;
       if (/4728|4732|4756|4672|group_member_added|privilege/.test(eventText)) privilegeChange = true;
+      if (/malware|infected|quarantined|yara_match|clamav|virus|trojan|ransomware|threat_detected/.test(eventText)) malwareFinding = true;
     }
   }
   const exact = matches > 0;
@@ -389,6 +392,7 @@ export function reviewToolResult(action, result, error, context) {
     authSuccess: exact && authSuccess,
     processExecution: exact && processExecution,
     privilegeChange: exact && privilegeChange,
+    malwareFinding: exact && malwareFinding,
     networkTelemetry: exact && ["suricata", "zeek"].includes(action.tool)
   };
   const supportedFindings = exact ? [matches + " returned event row(s) matched one or more original incident entities."] : [];
@@ -396,6 +400,7 @@ export function reviewToolResult(action, result, error, context) {
   if (signals.authSuccess) supportedFindings.push("Matching telemetry contains successful authentication activity.");
   if (signals.processExecution) supportedFindings.push("Matching telemetry contains process or script execution indicators.");
   if (signals.privilegeChange) supportedFindings.push("Matching telemetry contains a privilege or group-change indicator.");
+  if (signals.malwareFinding) supportedFindings.push("Matching telemetry contains a malware or file-detection indicator.");
   if (signals.networkTelemetry) supportedFindings.push("A network telemetry source returned matching incident context.");
   return {
     status: exact ? "consistent" : "partial",
@@ -426,6 +431,7 @@ export function applyEvidenceToState(state, action, review) {
   if (signals.authSuccess === true) state.flags.authSuccessFound = true;
   if (signals.processExecution === true) state.flags.processObserved = true;
   if (signals.privilegeChange === true) state.flags.privilegeObserved = true;
+  if (signals.malwareFinding === true) state.flags.malwareObserved = true;
   if (signals.networkTelemetry === true) state.flags.networkEvidenceFound = true;
   for (const hypothesis of state.hypotheses) {
     if (review.status === "unverified") continue;
@@ -438,6 +444,8 @@ export function applyEvidenceToState(state, action, review) {
     } else if (hypothesis.id === "suspicious_execution" && state.flags.processObserved) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "privilege_change" && state.flags.privilegeObserved) {
+      hypothesis.status = "supported"; hypothesis.confidence = "moderate";
+    } else if (hypothesis.id === "malware_artifact" && state.flags.malwareObserved) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
     } else if (hypothesis.id === "malicious_network" && state.flags.networkEvidenceFound) {
       hypothesis.status = "supported"; hypothesis.confidence = "moderate";
