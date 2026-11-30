@@ -1,6 +1,6 @@
 import { currentUser } from "./auth";
 import { getAgentToolCatalog, runAgentTool } from "./connectors";
-import { isPublicIpAddress } from "./normalization.mjs";
+import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 
 interface AIEnv {
   CONFIG_ENCRYPTION_KEY: string;
@@ -413,7 +413,8 @@ export async function handleAIRoute(request: Request, env: AIEnv, path: string):
           const indicatorSet = new Set<string>();
           for (const event of events.results as Array<Record<string, unknown>>) {
             for (const value of [event.source_ip, event.destination_ip]) {
-              if (typeof value === "string" && isPublicIpAddress(value)) indicatorSet.add(value);
+              const ip = normalizeIpAddress(value);
+              if (ip && isPublicIpAddress(ip)) indicatorSet.add(ip);
             }
           }
           const indicators = Array.from(indicatorSet).slice(0, 20);
