@@ -150,21 +150,52 @@ export async function handleEventRoute(req:Request,env:EventEnv,path:string):Pro
  return null;
 }
 export async function consumeEventBatch(batch:MessageBatch<NormalizedSecurityEvent>,env:EventEnv):Promise<void>{
+ const maxDetectionAttempts=5;
  for(const message of batch.messages){
   try{
-   const e=message.body;if(!e?.organizationId||!e.dedupKey||!e.eventId||!e.source)throw new Error("Malformed queued event.");
+   const e=message.body;
+   if(!e?.organizationId||!e.dedupKey||!e.eventId||!e.source)throw new Error("Malformed queued event.");
    await env.DB.prepare("INSERT INTO security_events(id,org_id,event_id,dedup_key,source,collector_id,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,dedup_key) DO NOTHING")
     .bind(crypto.randomUUID(),e.organizationId,e.eventId,e.dedupKey,e.source,e.collectorId,e.eventType,e.severity,e.observedAt,e.receivedAt,e.host,e.sourceIp,e.destinationIp,e.username,e.message,JSON.stringify(e.normalized),JSON.stringify(e.raw)).run();
-   const row=await env.DB.prepare("SELECT id,detection_processed_at FROM security_events WHERE org_id=? AND dedup_key=?").bind(e.organizationId,e.dedupKey).first<{id:string;detection_processed_at:string|null}>();
-   if(row&&!row.detection_processed_at){await evaluateSecurityEvent(env,row.id);await env.DB.prepare("UPDATE security_events SET detection_processed_at=? WHERE id=? AND org_id=? AND detection_processed_at IS NULL").bind(new Date().toISOString(),row.id,e.organizationId).run();}
-   message.ack();
+   const row=await env.DB.prepare("SELECT id,detection_status,detection_attempts FROM security_events WHERE org_id=? AND dedup_key=?")
+    .bind(e.organizationId,e.dedupKey).first<{id:string;detection_status:string;detection_attempts:number}>();
+   if(!row)throw new Error("Persisted event could not be read back.");
+   if(row.detection_status==="COMPLETED"){message.ack();continue;}
+   const claimed=await env.DB.prepare(
+    "UPDATE security_events SET detection_status='PROCESSING',detection_attempts=detection_attempts+1,detection_started_at=?,detection_last_error=NULL " +
+    "WHERE id=? AND org_id=? AND (detection_status='PENDING' OR (detection_status='FAILED' AND detection_attempts<?) OR (detection_status='PROCESSING' AND detection_started_at<datetime('now','-2 minutes')))"
+   ).bind(new Date().toISOString(),row.id,e.organizationId,maxDetectionAttempts).run();
+   if((claimed.meta?.changes??0)!==1){
+    const latest=await env.DB.prepare("SELECT detection_status,detection_attempts FROM security_events WHERE id=? AND org_id=?")
+     .bind(row.id,e.organizationId).first<{detection_status:string;detection_attempts:number}>();
+    if(latest?.detection_status==="COMPLETED"){message.ack();continue;}
+    if(latest?.detection_status==="PROCESSING"){
+     message.retry({delaySeconds:30});
+     continue;
+    }
+    if((latest?.detection_attempts??0)>=maxDetectionAttempts){
+     throw new Error("Detection retry budget exhausted; message will be sent to the configured dead-letter queue.");
+    }
+    message.retry({delaySeconds:30});
+    continue;
+   }
+   try{
+    await evaluateSecurityEvent(env,row.id);
+    await env.DB.prepare("UPDATE security_events SET detection_status='COMPLETED',detection_processed_at=?,detection_started_at=NULL,detection_last_error=NULL WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
+     .bind(new Date().toISOString(),row.id,e.organizationId).run();
+    message.ack();
+   }catch(error){
+    const detail=error instanceof Error?error.message.slice(0,500):"Detection processing failed.";
+    await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
+     .bind(detail,row.id,e.organizationId).run();
+    throw error;
+   }
   }catch(error){
    console.error("SentinelX event pipeline delivery failed",{messageId:message.id,attempts:message.attempts,error:error instanceof Error?error.message:String(error)});
-   message.retry({delaySeconds:Math.min(300,5*Math.max(1,message.attempts))});
+   message.retry({delaySeconds:Math.min(300,30*Math.max(1,message.attempts))});
   }
  }
 }
-
 
 /** Daily retention: keep events for 30 days; the API exposes the first 24h as active and the remainder as archived. */
 export async function runScheduledRetention(env: EventEnv): Promise<void> {
