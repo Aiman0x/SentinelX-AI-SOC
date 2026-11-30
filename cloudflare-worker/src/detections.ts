@@ -209,12 +209,29 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
   .bind(eventCount,Number(evidenceTotal?.n||0),confidence,detection,e.org_id,incident.id).run();
 }
 export async function evaluateSecurityEvent(env:Env,eventId:string):Promise<void>{
- const e=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE id=?").bind(eventId).first<EventRow>();if(!e)return;
- const intelContext=await loadThreatIntelContext(env,e);const rules=await builtinMatches(env.DB,e);for(const r of rules)await addFinding(env,e,r,"builtin",intelContext);
+ const e=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE id=?").bind(eventId).first<EventRow>();
+ if(!e)return;
+ const rules=await builtinMatches(env.DB,e);
  const custom=await env.DB.prepare("SELECT rule_key,title,description,severity,confidence,rule_type,sigma_yaml,definition_json,mitre_json FROM detection_rules WHERE org_id=? AND enabled=1").bind(e.org_id).all<Rule>();
  const flat={...parse(e.normalized_json),source:e.source,event_type:e.event_type,host:e.host,source_ip:e.source_ip,destination_ip:e.destination_ip,username:e.username,message:e.message,severity:e.severity};
- for(const r of custom.results){let matched=false;if(r.rule_type==="sigma"&&r.sigma_yaml)matched=sigmaSelection(r.sigma_yaml,flat);else{const def=parse(r.definition_json) as Record<string,unknown>;matched=Object.entries(def).every(([k,v])=>matchValue((flat as Record<string,unknown>)[k],v));}
-  if(matched){const mitre=parse(r.mitre_json);await addFinding(env,e,{key:r.rule_key,title:r.title,description:r.description||"Custom detection rule matched.",severity:r.severity,confidence:r.confidence,mitre:Array.isArray(mitre)?mitre:[]},r.rule_type,intelContext);}
+ const matchedCustom:Array<{rule:Rule;mitre:Array<{id:string;name:string}>}>=[];
+ for(const rule of custom.results){
+  let matched=false;
+  if(rule.rule_type==="sigma"&&rule.sigma_yaml)matched=sigmaSelection(rule.sigma_yaml,flat);
+  else{
+   const definition=parse(rule.definition_json) as Record<string,unknown>;
+   matched=Object.entries(definition).every(([key,value])=>matchValue((flat as Record<string,unknown>)[key],value));
+  }
+  if(matched){
+   const mitre=parse(rule.mitre_json);
+   matchedCustom.push({rule,mitre:Array.isArray(mitre)?mitre:[]});
+  }
+ }
+ const intelContext=rules.length||matchedCustom.length?await loadThreatIntelContext(env,e):{level:"none",summary:[]};
+ for(const rule of rules)await addFinding(env,e,rule,"builtin",intelContext);
+ for(const item of matchedCustom){
+  const rule=item.rule;
+  await addFinding(env,e,{key:rule.rule_key,title:rule.title,description:rule.description||"Custom detection rule matched.",severity:rule.severity,confidence:rule.confidence,mitre:item.mitre},rule.rule_type,intelContext);
  }
 }
 export async function handleDetectionRoute(req:Request,env:Env,path:string):Promise<Response|null>{
