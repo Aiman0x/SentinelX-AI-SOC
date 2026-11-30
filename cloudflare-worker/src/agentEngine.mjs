@@ -335,7 +335,9 @@ export function reviewToolResult(action, result, error, context) {
     status: exact ? "consistent" : "partial",
     summary: exact ? matches + " returned event row(s) match the incident host, account or IP context." : "Connector returned events, but exact incident-entity matching was not established.",
     supportedFindings,
-    gaps: exact ? ["Source authenticity and the security meaning of each matching event still require analyst validation."] : ["No exact host, account or IP match was found in returned rows."],
+    gaps: exact
+      ? ["Source authenticity and the security meaning of each matching event still require analyst validation.", ...(missingTime ? [missingTime + " matching row(s) did not expose a timestamp for window verification."] : [])]
+      : outOfWindow ? ["Matching entities were present, but their event timestamps fell outside the investigation window."] : ["No exact host, account or IP match was found in returned rows."],
     contradictions: [],
     count,
     signals
