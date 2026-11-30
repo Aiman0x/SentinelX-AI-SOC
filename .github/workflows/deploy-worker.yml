@@ -60,3 +60,17 @@ jobs:
             exit 1
           fi
           npx --yes wrangler@4 deploy --config cloudflare-worker/wrangler.toml
+
+      - name: Smoke test deployed API
+        run: |
+          url="https://sentinelx-api-gateway.aiman132046.workers.dev/api/health"
+          for attempt in $(seq 1 12); do
+            status=$(curl -sS --max-time 10 -o /tmp/sentinelx-health.json -w "%{http_code}" "$url" || true)
+            if [ "$status" = "200" ] && grep -q '"status":"ok"' /tmp/sentinelx-health.json; then
+              echo "SentinelX API health check passed."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::SentinelX API health check did not return status=ok."
+          exit 1
