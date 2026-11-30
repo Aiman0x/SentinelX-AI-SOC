@@ -259,7 +259,8 @@ function resultRows(result) {
 function resultCount(result) {
   const root = safeObject(result);
   const count = Number(root.count);
-  return Number.isFinite(count) ? count : resultRows(result).length;
+  const rowCount = resultRows(result).length;
+  return Number.isFinite(count) ? Math.max(count, rowCount) : rowCount;
 }
 function includesAny(text, patterns) {
   const value = normalizeText(text);
