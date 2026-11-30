@@ -1,0 +1,94 @@
+{
+  "suiteVersion": "1.0",
+  "note": "Synthetic offline scenarios for regression tests only. They are not inserted into any tenant database.",
+  "scenarios": [
+    {
+      "scenarioId": "brute_force",
+      "category": "authentication",
+      "malicious": true,
+      "description": "Repeated failed authentication attempts against one account.",
+      "expectedEvidence": [
+        "auth_failures",
+        "source_ip",
+        "host"
+      ]
+    },
+    {
+      "scenarioId": "success_after_failures",
+      "category": "authentication",
+      "malicious": true,
+      "description": "Failed logons followed by a successful logon for the same account and host.",
+      "expectedEvidence": [
+        "auth_failures",
+        "auth_success",
+        "host"
+      ]
+    },
+    {
+      "scenarioId": "password_spray",
+      "category": "authentication",
+      "malicious": true,
+      "description": "One source attempts authentication against multiple distinct accounts.",
+      "expectedEvidence": [
+        "auth_failures",
+        "distinct_accounts",
+        "source_ip"
+      ]
+    },
+    {
+      "scenarioId": "suspicious_powershell",
+      "category": "endpoint",
+      "malicious": true,
+      "description": "Suspicious encoded or hidden PowerShell execution.",
+      "expectedEvidence": [
+        "process_creation",
+        "command_line",
+        "parent_process"
+      ]
+    },
+    {
+      "scenarioId": "privilege_escalation",
+      "category": "identity",
+      "malicious": true,
+      "description": "Unexpected privileged group membership or account privilege change.",
+      "expectedEvidence": [
+        "group_change",
+        "account",
+        "actor"
+      ]
+    },
+    {
+      "scenarioId": "malicious_public_ip",
+      "category": "threat_intel",
+      "malicious": true,
+      "description": "Public IP with corroborated provider reputation and related telemetry.",
+      "expectedEvidence": [
+        "source_ip",
+        "provider_reputation",
+        "related_events"
+      ]
+    },
+    {
+      "scenarioId": "benign_admin_activity",
+      "category": "false_positive",
+      "malicious": false,
+      "description": "Approved administrative action matching a broad detection rule.",
+      "expectedEvidence": [
+        "change_ticket",
+        "actor",
+        "host"
+      ]
+    },
+    {
+      "scenarioId": "missing_telemetry",
+      "category": "telemetry_gap",
+      "malicious": true,
+      "description": "Known simulated malicious activity where required endpoint or network telemetry is unavailable.",
+      "expectedEvidence": [
+        "auth_event",
+        "endpoint_event",
+        "network_event"
+      ]
+    }
+  ]
+}
