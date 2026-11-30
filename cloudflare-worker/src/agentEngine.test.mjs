@@ -132,6 +132,36 @@ test("supports malware hypothesis only when matched telemetry contains a malware
   assert.equal(state.hypotheses.find(item => item.id === "malware_artifact").status, "supported");
 });
 
+test("builds a chronological authentication attack chain and qualified root cause", () => {
+  const context = extractInvestigationContext("Investigate failed login sequence on host WS-01", JSON.stringify({ incident: { host: "WS-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
+  const state = createInvestigationState(context);
+  const action = { tool: "windows_security", input: {}, goal: "cross_source_correlation", rationale: "test", utility: 85, utilityBreakdown: {}, actionKey: "auth-sequence" };
+  const review = reviewToolResult(action, { count: 2, data: [
+    { host: "WS-01", user: "alice", time: "2026-11-30T07:00:30Z", type: "4625", eventId: "evt-fail" },
+    { host: "WS-01", user: "alice", time: "2026-11-30T07:01:00Z", type: "4624", eventId: "evt-success" }
+  ] }, null, context);
+  applyEvidenceToState(state, action, review);
+  assert.equal(state.timeline.length, 2);
+  assert.equal(state.timeline[0].categories[0], "auth_failure");
+  assert.equal(state.flags.accountCompromiseSequence, true);
+  assert.equal(state.hypotheses.find(item => item.id === "account_compromise").status, "supported");
+  assert.match(state.rootCause.summary, /failed authentication attempts were followed by a successful logon/i);
+  assert.deepEqual(state.attackChain.map(item => item.key), ["auth_failure", "auth_success"]);
+});
+
+test("does not infer account compromise when successful authentication precedes failures", () => {
+  const context = extractInvestigationContext("Investigate failed login sequence on host WS-01", JSON.stringify({ incident: { host: "WS-01", first_seen: "2026-11-30T07:00:00Z", last_seen: "2026-11-30T07:02:00Z" } }));
+  const state = createInvestigationState(context);
+  const action = { tool: "windows_security", input: {}, goal: "cross_source_correlation", rationale: "test", utility: 85, utilityBreakdown: {}, actionKey: "auth-reversed" };
+  const review = reviewToolResult(action, { count: 2, data: [
+    { host: "WS-01", user: "alice", time: "2026-11-30T07:00:30Z", type: "4624", eventId: "evt-success" },
+    { host: "WS-01", user: "alice", time: "2026-11-30T07:01:00Z", type: "4625", eventId: "evt-fail" }
+  ] }, null, context);
+  applyEvidenceToState(state, action, review);
+  assert.equal(state.flags.accountCompromiseSequence, false);
+  assert.equal(state.hypotheses.find(item => item.id === "account_compromise").status, "unassessed");
+});
+
 test("stop conditions and deterministic conclusion are explicit", () => {
   const context = extractInvestigationContext("Investigate a suspicious host", "");
   const state = createInvestigationState(context, Date.now() - 50_000);
