@@ -791,7 +791,7 @@ export async function runScheduledMonitoring(env: AIEnv): Promise<void> {
       "SELECT r.id,r.entity_type,r.source_table,r.source_record_id,r.case_id,r.payload_json,r.created_at " +
       "FROM soc_records r LEFT JOIN monitoring_processed p ON p.org_id=r.org_id AND p.record_id=r.id " +
       "WHERE r.org_id=? AND r.created_at>=? AND (lower(r.entity_type) LIKE '%alert%' OR lower(r.entity_type) LIKE '%finding%') " +
-      "AND lower(COALESCE(json_extract(r.payload_json,'$.severity'),json_extract(r.payload_json,'$.event.severity'),'')) IN ('critical','high') AND (p.id IS NULL OR (p.status='FAILED' AND p.attempts<3)) ORDER BY r.created_at ASC LIMIT 10"
+      "AND lower(COALESCE(json_extract(r.payload_json,'$.severity'),json_extract(r.payload_json,'$.event.severity'),'')) IN ('critical','high') AND (p.id IS NULL OR (p.status='FAILED' AND p.attempts<3) OR (p.status='PROCESSING' AND p.attempts<3 AND p.updated_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes'))) ORDER BY r.created_at ASC LIMIT 10"
     ).bind(orgId, since).all<Record<string, unknown>>();
     for (const record of pending.results) {
       const rawEvidence = String(record.payload_json || "{}");
@@ -802,7 +802,7 @@ export async function runScheduledMonitoring(env: AIEnv): Promise<void> {
       const claim = await env.DB.prepare(
         "INSERT INTO monitoring_processed(id,org_id,record_id,status,attempts) VALUES(?,?,?,'PROCESSING',1) " +
         "ON CONFLICT(org_id,record_id) DO UPDATE SET status='PROCESSING',attempts=attempts+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
-        "WHERE monitoring_processed.status='FAILED' AND monitoring_processed.attempts<3"
+        "WHERE (monitoring_processed.status='FAILED' AND monitoring_processed.attempts<3) OR (monitoring_processed.status='PROCESSING' AND monitoring_processed.attempts<3 AND monitoring_processed.updated_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes'))"
       ).bind(ledgerId, orgId, String(record.id)).run();
       if ((claim.meta?.changes ?? 0) !== 1) continue;
       try {
