@@ -185,10 +185,9 @@ export function createInvestigationState(context, startedAt = Date.now()) {
     },
     stopReason: null
   };
-  const cachedLevel = context.cachedThreatIntel.some(item => String(safeObject(safeObject(safeObject(item).providers).assessment).level ?? "") === "high_risk_signal")
-    ? "high_risk_signal"
-    : context.cachedThreatIntel.some(item => String(safeObject(safeObject(safeObject(item).providers).assessment).level ?? "") === "suspicious_signal")
-      ? "suspicious_signal" : "none");
+  const cachedLevels = context.cachedThreatIntel.map(item => String(safeObject(safeObject(safeObject(item).providers).assessment).level ?? ""));
+  const cachedLevel = cachedLevels.includes("high_risk_signal") ? "high_risk_signal"
+    : cachedLevels.includes("suspicious_signal") ? "suspicious_signal" : "none";
   if (cachedLevel !== "none") {
     const hypothesis = state.hypotheses.find(item => item.id === "known_indicator");
     if (hypothesis) { hypothesis.status = "supported"; hypothesis.confidence = "moderate"; hypothesis.evidence.push("workspace threat-intelligence cache"); }
