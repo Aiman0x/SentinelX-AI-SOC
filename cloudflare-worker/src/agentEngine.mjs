@@ -209,9 +209,9 @@ export function createInvestigationState(context, startedAt = Date.now()) {
     visited: new Set(),
     evidence: [],
     decisionLog: [],
-    timeline: [],
+    timeline: context.initialEvents.slice(0, 10),
     attackChain: [],
-    rootCause: { summary: "No root cause assessment yet.", confidence: "low", corroboratingSources: 0, timelineEvents: 0, caveats: [] },
+    rootCause: { summary: "No root cause established from independently matched telemetry yet.", confidence: "low", corroboratingSources: 0, timelineEvents: 0, caveats: ["Original case-linked events are shown as uncorroborated context until matched by a read-only source."] },
     hypotheses: context.hypotheses.map(item => ({ ...item, evidence: [] })),
     flags: {
       highRiskIndicator: context.cachedThreatIntel.some(item => {
@@ -426,6 +426,8 @@ export function reviewToolResult(action, result, error, context) {
       if (["suricata", "zeek"].includes(action.tool)) categories.push("network_activity");
       matchedEvents.push({
         time: Number.isFinite(eventTime) ? new Date(eventTime).toISOString() : null,
+        verified: true,
+        verificationNote: "Entity and investigation time-window match established by a read-only connector query.",
         source: stringValue(item.source) ?? action.tool,
         eventType: stringValue(item.event_type ?? item.eventType ?? item.type) ?? "unknown",
         eventId: stringValue(item.event_id ?? item.eventId),
@@ -484,8 +486,8 @@ function eventTimestamp(value) {
 }
 
 function hasFailureThenSuccess(timeline) {
-  const failures = timeline.filter(item => item.categories.includes("auth_failure") && item.username && Number.isFinite(eventTimestamp(item.time)));
-  const successes = timeline.filter(item => item.categories.includes("auth_success") && item.username && Number.isFinite(eventTimestamp(item.time)));
+  const failures = timeline.filter(item => item.verified === true && item.categories.includes("auth_failure") && item.username && Number.isFinite(eventTimestamp(item.time)));
+  const successes = timeline.filter(item => item.verified === true && item.categories.includes("auth_success") && item.username && Number.isFinite(eventTimestamp(item.time)));
   return successes.some(success => failures.some(failure =>
     normalizeText(failure.username) === normalizeText(success.username) &&
     (!failure.host || !success.host || normalizeText(failure.host) === normalizeText(success.host)) &&
@@ -511,8 +513,9 @@ function buildAttackChain(timeline) {
 }
 
 function deriveRootCause(timeline, evidence) {
-  const categories = new Set(timeline.flatMap(item => item.categories));
-  const accountSequence = hasFailureThenSuccess(timeline);
+  const verifiedTimeline = timeline.filter(item => item.verified === true);
+  const categories = new Set(verifiedTimeline.flatMap(item => item.categories));
+  const accountSequence = hasFailureThenSuccess(verifiedTimeline);
   const distinctSources = new Set(evidence.filter(item => item.review?.status === "consistent").map(item => item.tool)).size;
   let summary = "A single root cause is not established from the available evidence. Continue collecting independent telemetry and validate the original alert.";
   let confidence = "low";
@@ -539,7 +542,7 @@ function deriveRootCause(timeline, evidence) {
     summary,
     confidence,
     corroboratingSources: distinctSources,
-    timelineEvents: timeline.length,
+    timelineEvents: verifiedTimeline.length,
     caveats: ["Root-cause confidence is qualitative, not a probability.", "Missing or delayed telemetry can change the interpretation."]
   };
 }
@@ -552,9 +555,9 @@ export function applyEvidenceToState(state, action, review) {
   for (const event of asArray(review.matchedEvents)) {
     const item = safeObject(event);
     const eventKey = item.eventId ? "id:" + item.source + ":" + item.eventId : [item.time, item.source, item.eventType, item.host, item.username, item.sourceIp, item.destinationIp].join("|");
-    if (!state.timeline.some(existing => (existing.eventId ? "id:" + existing.source + ":" + existing.eventId : [existing.time, existing.source, existing.eventType, existing.host, existing.username, existing.sourceIp, existing.destinationIp].join("|")) === eventKey)) {
-      state.timeline.push(item);
-    }
+    const existingIndex = state.timeline.findIndex(existing => (existing.eventId ? "id:" + existing.source + ":" + existing.eventId : [existing.time, existing.source, existing.eventType, existing.host, existing.username, existing.sourceIp, existing.destinationIp].join("|")) === eventKey);
+    if (existingIndex < 0) state.timeline.push(item);
+    else if (item.verified === true && state.timeline[existingIndex].verified !== true) state.timeline[existingIndex] = { ...state.timeline[existingIndex], ...item };
   }
   state.timeline.sort((a, b) => {
     const left = eventTimestamp(a.time), right = eventTimestamp(b.time);
@@ -564,7 +567,7 @@ export function applyEvidenceToState(state, action, review) {
     return left - right;
   });
   if (state.timeline.length > 100) state.timeline = state.timeline.slice(-100);
-  state.attackChain = buildAttackChain(state.timeline);
+  state.attackChain = buildAttackChain(state.timeline.filter(item => item.verified === true));
   state.flags.accountCompromiseSequence = hasFailureThenSuccess(state.timeline);
   state.rootCause = deriveRootCause(state.timeline, state.evidence);
   if (toolId === "virustotal" || toolId === "abuseipdb" || toolId === "urlscan") {
