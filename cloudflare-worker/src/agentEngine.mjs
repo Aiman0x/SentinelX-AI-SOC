@@ -293,6 +293,7 @@ function threatMetadata(tool, result) {
     abuseConfidenceScore: numericValue(attributes.abuseConfidenceScore),
     totalReports: numericValue(attributes.totalReports),
     distinctReporters: numericValue(attributes.numDistinctUsers),
+    hasAnalysisStats: Object.keys(stats).length > 0,
     maliciousCount: numericValue(stats.malicious) ?? 0,
     suspiciousCount: numericValue(stats.suspicious) ?? 0,
     lastAnalysisAt: stringValueSafe(attributes.lastAnalysisAt ?? attributes.last_analysis_date),
@@ -314,7 +315,7 @@ export function reviewToolResult(action, result, error, context) {
     const metadata = threatMetadata(action.tool, result);
     const high = (metadata.abuseConfidenceScore ?? 0) >= 75 || metadata.maliciousCount >= 5 || metadata.urlscanMalicious || (metadata.urlscanScore ?? 0) >= 85;
     const suspicious = high || (metadata.abuseConfidenceScore ?? 0) >= 25 || metadata.maliciousCount > 0 || metadata.suspiciousCount > 0 || (metadata.urlscanScore ?? 0) >= 50;
-    const hasProviderData = Boolean(metadata.country || metadata.networkOwner || metadata.asn !== null || metadata.reputation !== null || metadata.abuseConfidenceScore !== null || metadata.urlscanResultCount > 0);
+    const hasProviderData = Boolean(metadata.country || metadata.networkOwner || metadata.asn !== null || metadata.reputation !== null || metadata.abuseConfidenceScore !== null || metadata.hasAnalysisStats || metadata.urlscanResultCount > 0);
     const level = high ? "high_risk_signal" : suspicious ? "suspicious_signal" : hasProviderData ? "no_strong_negative_signal" : "insufficient_data";
     const details = [
       metadata.country ? "Provider country: " + metadata.country + " (IP registration/geolocation estimate, not precise attacker location)." : "",
@@ -502,7 +503,7 @@ export function deterministicConclusion(state) {
         vt.networkOwner || abuse.networkOwner ? "network owner " + (vt.networkOwner || abuse.networkOwner) : "",
         vt.asn ? "AS" + vt.asn : "",
         abuse.abuseConfidenceScore !== null && abuse.abuseConfidenceScore !== undefined ? "AbuseIPDB " + abuse.abuseConfidenceScore + "/100" : "",
-        vt.analysisStats && typeof vt.analysisStats === "object" ? "VirusTotal malicious " + stats.malicious + ", suspicious " + stats.suspicious : ""
+        vt.analysisStats && typeof vt.analysisStats === "object" ? "VirusTotal malicious " + (stats.malicious ?? 0) + ", suspicious " + (stats.suspicious ?? 0) : ""
       ].filter(Boolean);
       lines.push("- " + String(payload.indicator ?? "indicator") + ": " + String(assessment.level ?? "provider data available") + (detail.length ? "; " + detail.join("; ") : "") + " (cached; reputation signal only).");
     }
