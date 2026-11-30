@@ -473,8 +473,13 @@ export function deterministicConclusion(state) {
       const details = [
         metadata.country ? "country " + metadata.country + " (registration/geolocation estimate)" : "",
         metadata.networkOwner ? "network owner/ISP " + metadata.networkOwner : "",
+        metadata.network ? "network " + metadata.network : "",
         metadata.asn !== null && metadata.asn !== undefined ? "AS" + metadata.asn : "",
+        metadata.usageType ? "usage type " + metadata.usageType : "",
+        metadata.domain ? "provider domain " + metadata.domain : "",
+        metadata.reputation !== null && metadata.reputation !== undefined ? "VirusTotal reputation " + metadata.reputation : "",
         metadata.abuseConfidenceScore !== null && metadata.abuseConfidenceScore !== undefined ? "AbuseIPDB " + metadata.abuseConfidenceScore + "/100" : "",
+        metadata.totalReports !== null && metadata.totalReports !== undefined ? "Abuse reports " + metadata.totalReports : "",
         metadata.maliciousCount || metadata.suspiciousCount ? "VirusTotal " + metadata.maliciousCount + " malicious / " + metadata.suspiciousCount + " suspicious detections" : "",
         metadata.urlscanResultCount ? "URLScan " + metadata.urlscanResultCount + " result(s)" : ""
       ].filter(Boolean);
