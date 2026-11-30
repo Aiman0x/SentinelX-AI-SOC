@@ -251,7 +251,7 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
  if(feedbackMatch&&req.method==="GET"){
   const incident=await env.DB.prepare("SELECT id,detection_json FROM security_incidents WHERE org_id=? AND id=?").bind(org,feedbackMatch[1]).first<{id:string;detection_json:string}>();
   if(!incident)return json({error:"Incident not found."},404);
-  const rows=await env.DB.prepare("SELECT f.id,f.rule_key,f.disposition,f.notes,f.actor_id,f.created_at,f.updated_at,u.display_name AS analyst_name FROM incident_feedback f JOIN users u ON u.id=f.actor_id AND u.organization_id=f.org_id WHERE f.org_id=? AND f.incident_id=? ORDER BY f.updated_at DESC").bind(org,feedbackMatch[1]).all();
+  const rows=await env.DB.prepare("SELECT f.id,f.rule_key,f.disposition,f.notes,f.actor_id,f.created_at,f.updated_at,u.display_name AS analyst_name FROM incident_feedback f JOIN users u ON u.id=f.actor_id JOIN organization_memberships m ON m.user_id=f.actor_id AND m.org_id=f.org_id WHERE f.org_id=? AND f.incident_id=? ORDER BY f.updated_at DESC").bind(org,feedbackMatch[1]).all();
   return json({data:rows.results,mine:rows.results.find((item:any)=>item.actor_id===actor.id)||null,ruleKey:String((parse(incident.detection_json) as Record<string,unknown>).ruleKey||"")});
  }
  if(feedbackMatch&&req.method==="POST"){
