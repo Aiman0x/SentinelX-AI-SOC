@@ -175,7 +175,7 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  const key=incidentFingerprint(e.org_id,rule.key,e);const incidentId=uuid();const now=e.observed_at;
  await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN excluded.severity='critical' OR (excluded.severity='high' AND security_incidents.severity NOT IN ('critical')) OR (excluded.severity='medium' AND security_incidents.severity IN ('low','info')) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,title=excluded.title,description=excluded.description,status='open',updated_at=CURRENT_TIMESTAMP")
  .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,rule.key==="SX-AUTH-003"?null:e.host,rule.key==="SX-AUTH-003"?null:e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
- const incident=await env.DB.prepare("SELECT id FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string}>();if(!incident)return;
+ const incident=await env.DB.prepare("SELECT id,severity,confidence FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string;severity:Severity;confidence:number}>();if(!incident)return;
  let related:EventRow[]=[e];
  if(rule.key==="SX-AUTH-003"){
   const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login') ORDER BY observed_at LIMIT 100").bind(e.org_id,e.source_ip,e.observed_at,e.observed_at).all<EventRow>();
@@ -198,7 +198,7 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  const confidence=Math.min(99,rule.confidence+Math.min(8,Math.max(0,eventCount-1)*2)+(sourceCount>1?5:0));
  const threatIntelLevel=intelContext?.level??"none";
  const threatIntelSummary=intelContext?.summary??[];
- const risk=calculateIncidentRisk({severity:rule.severity,confidence,eventCount,sourceCount,threatIntelLevel});
+ const risk=calculateIncidentRisk({severity:incident.severity,confidence:Math.max(Number(incident.confidence||0),confidence),eventCount,sourceCount,threatIntelLevel});
  const detection=JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType,riskScore:risk.score,riskLabel:risk.label,riskModelVersion:risk.modelVersion,riskIsProbability:false,riskFactors:risk.factors,threatIntel:threatIntelSummary});
  await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),detection_json=?,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?")
   .bind(eventCount,Number(evidenceTotal?.n||0),confidence,detection,e.org_id,incident.id).run();
