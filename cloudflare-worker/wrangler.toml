@@ -43,8 +43,8 @@ queue = "sentinelx-events"
 
 [[queues.consumers]]
 queue = "sentinelx-events"
-max_batch_size = 10
-max_batch_timeout = 2
+max_batch_size = 1
+max_batch_timeout = 1
 max_retries = 10
 retry_delay = 10
 max_concurrency = 10
