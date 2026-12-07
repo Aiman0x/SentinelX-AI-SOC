@@ -138,3 +138,31 @@ The production event stream is predominantly Wazuh. The last observed `windows_s
 - Keep the 12 DLQ messages intact while diagnosing/replaying.
 - Merge/deploy only after CI is green; then verify Worker version, health endpoint, new event receipt, queue metrics, detection completion and frontend data.
 - If a release fails, revert the Worker code/config to the previous verified version; never delete production events or incidents as a rollback strategy.
+
+## 9. Implementation staged in PR #72
+
+The isolated implementation branch now contains:
+
+- `schemaVersion 1.2` normalized events with a canonical `eventCode`.
+- A Windows Telemetry source filter that includes Wazuh archive event types beginning `windows_event_` while excluding Linux Wazuh archive records.
+- Queue consumer settings changed from batch size 50 / concurrency 2 to batch size 10 / bounded concurrency 10 / 2-second batch timeout. This is intended to reduce long sequential batches while keeping D1 concurrency bounded.
+- Authentication failure/success SQL filters that recognize Event IDs 4625/4624 in both the new canonical field and legacy nested event data.
+- Canonical UTC ISO look-back bounds and two additive D1 correlation indexes.
+- Node SQLite regression tests for Windows source filtering, Windows authentication correlation, contradictory event-code/message precedence, and index selection.
+
+### Local validation completed
+- Six focused Node tests passed under Node 22.
+- Authentication correlation SQL was executed against in-memory SQLite fixtures; 4625/4624 counts and event-code precedence passed.
+- The query planner selected the composite authentication correlation index in the fixture.
+- The Windows source SQL fixture included Windows Security, Sysmon and Wazuh Windows archive events, while excluding Wazuh Linux archive records.
+- The new index migration executed successfully against a representative SQLite schema.
+- The edited Wrangler TOML parsed successfully and queue settings were within documented limits.
+
+### Still required before Phase 1–3 can be marked deployed
+- GitHub PR validation and Worker dry-run must complete.
+- Apply migration `0010_detection_correlation_indexes.sql` once to production D1 and record it in `d1_migrations`.
+- Merge and deploy the Worker.
+- Verify the live Queue consumer settings, drain the main queue, replay the 12 preserved DLQ messages only after the new consumer is live, and verify D1 processing status.
+- Verify live Windows archive events appear in the Windows Telemetry page and run a controlled 4625/4624 detection validation without leaving synthetic events in the tenant database.
+
+**Current state:** implementation is staged in PR #72; production Worker, D1 schema and Queue settings have not yet been changed by this PR.
