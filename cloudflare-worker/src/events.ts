@@ -1,6 +1,7 @@
 import { currentUser } from "./auth";
 import { evaluateSecurityEvent } from "./detections";
 import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
+import { WINDOWS_ARCHIVE_EVENT_FILTER_SQL } from "./eventFilters.mjs";
 import { eventRetryDelay } from "./orchestration.mjs";
 
 export type NormalizedSecurityEvent = {
@@ -144,7 +145,7 @@ export async function handleEventRoute(req:Request,env:EventEnv,path:string):Pro
   const ageFilter=status==="active"?"julianday(received_at)>=julianday('now','-24 hours')":
    status==="archived"?"julianday(received_at)<julianday('now','-24 hours') AND julianday(received_at)>=julianday('now','-30 days')":
    "julianday(received_at)>=julianday('now','-30 days')";
-  const windowsArchive="lower(event_type) LIKE 'windows_event_%'";
+  const windowsArchive=WINDOWS_ARCHIVE_EVENT_FILTER_SQL;
   const rows=await env.DB.prepare("SELECT event_id,source,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json FROM security_events WHERE org_id=? AND ("+ageFilter+") AND (?='all' OR (?='windows' AND (lower(source) IN ('windows_security','sysmon') OR (lower(source)='wazuh' AND "+windowsArchive+"))) OR (?='wazuh_windows' AND lower(source)='wazuh' AND "+windowsArchive+") OR lower(source)=?) ORDER BY received_at DESC LIMIT ?")
    .bind(actor.organization_id,source,source,source,source,limit).all<Record<string,unknown>>();
   return json({data:rows.results.map(r=>{let normalized:unknown={};try{normalized=JSON.parse(String(r.normalized_json));}catch{}return {...r,normalized};}),retention:{view:status,activeHours:24,totalDays:30,source:source||"all"}});
