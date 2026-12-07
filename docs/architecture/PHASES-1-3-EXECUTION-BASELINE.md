@@ -145,25 +145,27 @@ The isolated implementation branch now contains:
 
 - `schemaVersion 1.2` normalized events with a canonical `eventCode`.
 - A Windows Telemetry source filter that includes Wazuh archive event types beginning `windows_event_` while excluding Linux Wazuh archive records.
-- Queue consumer settings were changed live from batch size 50 / concurrency 2 to batch size 1 / bounded concurrency 10 / 1-second batch wait. The main backlog dropped from 2,731 to 49, while DLQ grew to 54 because the stale-lease code fix is not deployed yet; this is not yet accepted as stable.
+- Queue consumer settings were changed live from batch size 50 / concurrency 2 to batch size 1 / bounded concurrency 10 / 1-second batch wait. The main backlog dropped from 2,731 to 19, while the DLQ grew to 77 before the stale-lease hotfix and replay; this is not yet accepted as stable.
+- Queue ingestion now compresses each collector request into one gzip/base64 queue message (splitting only if the compressed payload approaches 110 KB), reducing the current 25 individual messages per request to one message.
 - Authentication failure/success SQL filters that recognize Event IDs 4625/4624 in both the new canonical field and legacy nested event data.
 - Canonical UTC ISO look-back bounds and two additive D1 correlation indexes.
 - Fix the queue stale-lease comparison: the old code compared ISO timestamps containing `T` with SQLite `datetime()` values containing a space, so stale PROCESSING rows were not reclaimable. The new claim logic compares ISO-to-ISO, caps attempts, and marks exhausted stale leases FAILED.
 - Node SQLite regression tests for Windows source filtering, Windows authentication correlation, contradictory event-code/message precedence, and index selection.
 
 ### Local validation completed
-- Eight focused Node tests passed under Node 22.
+- Eleven focused Node tests passed under Node 22.
 - Authentication correlation SQL was executed against in-memory SQLite fixtures; 4625/4624 counts and event-code precedence passed.
 - The query planner selected the composite authentication correlation index in the fixture.
 - The Windows source SQL fixture included Windows Security, Sysmon and Wazuh Windows archive events, while excluding Wazuh Linux archive records.
 - The new index migration executed successfully against a representative SQLite schema.
 - The edited Wrangler TOML parsed successfully and queue settings were within documented limits.
 
+- Resolve the Cloudflare Queues Free-tier capacity constraint. Current raw+alert intake is approximately 240 events/minute. With the existing per-event queue message pattern, that is about 345,600 messages/day and roughly 1.0 million Queue operations/day. The new compressed request-level batching reduces it by about 25x, but is still above the Free limit of 10,000 operations/day; production traffic at this rate requires Workers Paid or a materially lower ingestion rate.
 ### Still required before Phase 1–3 can be marked deployed
 - GitHub PR validation and Worker dry-run must complete.
 - Confirm production D1 still records migration `0010_detection_correlation_indexes.sql` and both indexes remain present.
 - Merge and deploy the Worker.
-- Re-verify the live Queue consumer settings after Worker deploy, drain the main queue, replay the 54 preserved DLQ messages only after the stale-lease fix is live, and verify D1 processing status.
+- Re-verify the live Queue consumer settings after Worker deploy, drain the main queue, replay the 77 preserved DLQ messages after the Queue daily write quota resets or the account is upgraded, and verify D1 processing status.
 - Verify live Windows archive events appear in the Windows Telemetry page and run a controlled 4625/4624 detection validation without leaving synthetic events in the tenant database.
 
-**Current state:** implementation is staged in PR #73. Live Queue consumer settings have been changed directly and verified; D1 migration 0010 and both indexes are applied and verified in production. Worker code is not yet deployed. The 54 DLQ messages remain preserved and must be replayed only after the stale-lease fix is live.
+**Current state:** implementation is staged in PR #73. Live Queue consumer settings have been changed directly and verified; D1 migration 0010 and both indexes are applied and verified in production. A narrow stale-lease hotfix is deployed as Worker version 127 at 100%; the full PR code (compressed batching, Windows source filter and authentication correlation) is not yet deployed. The DLQ contains 77 preserved messages. The Free Queue daily write-operation quota has been reached, so the replay batch was rejected and no DLQ messages were acknowledged.
