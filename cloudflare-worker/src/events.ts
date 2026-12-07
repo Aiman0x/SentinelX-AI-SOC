@@ -1,6 +1,8 @@
 import { currentUser } from "./auth";
 import { evaluateSecurityEvent } from "./detections";
 import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
+import { WINDOWS_ARCHIVE_EVENT_FILTER_SQL } from "./eventFilters.mjs";
+import { decodeEventBatch, encodeEventBatches } from "./eventBatch.mjs";
 import { eventRetryDelay } from "./orchestration.mjs";
 
 export type NormalizedSecurityEvent = {
@@ -10,7 +12,9 @@ export type NormalizedSecurityEvent = {
   destinationIp: string|null; username: string|null; message: string;
   normalized: Record<string,unknown>; raw: Record<string,unknown>;
 };
-type EventEnv = { DB:D1Database; EVENTS_QUEUE:Queue<NormalizedSecurityEvent>; AP_BRIDGE_KEY:string; ALLOWED_ORIGIN:string };
+type CompressedEventBatch = { kind:"sentinelx.event_batch.v1"; encoding:"gzip+base64"; count:number; payload:string };
+export type EventQueueMessage = NormalizedSecurityEvent | CompressedEventBatch | { kind:"sentinelx.event_batch.v1"; events:NormalizedSecurityEvent[] };
+type EventEnv = { DB:D1Database; EVENTS_QUEUE:Queue<EventQueueMessage>; AP_BRIDGE_KEY:string; ALLOWED_ORIGIN:string };
 type CollectorRow = { id:string; org_id:string; is_paused:number };
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
 const enc=new TextEncoder();
@@ -77,7 +81,7 @@ async function normalize(org:string,collectorId:string|null,source:string,value:
  const destinationIpStatus=destinationIpValue===null||destinationIpValue===undefined||!destinationIpText||["-","unknown","n/a","null"].includes(destinationIpText.toLowerCase())?"missing":dstIp?"valid":"invalid";
  const details=eventData&&typeof eventData==="object"?Object.entries(eventData as Record<string,unknown>).slice(0,24).map(([k,v])=>k+"="+str(v,180)).join(" "):"";
  const message=str(e.message??e.description??e.summary??[eventType,details].filter(Boolean).join(" | "),4000);
- const normalized:Record<string,unknown>={schemaVersion:"1.1",source,eventId,eventType,severity:sev,observedAt,observedAtSource:normalizedTime.source,sourceIpStatus,destinationIpStatus,host:str(host,255)||null,sourceIp:srcIp,destinationIp:dstIp,username,message,sourceIntegration:str(e.sourceIntegration??e.source_integration??source,160),dataOrigin:str(e.dataOrigin??e.data_origin??"UNVERIFIED",40),eventData:scrub(eventData)};
+ const normalized:Record<string,unknown>={schemaVersion:"1.2",source,eventId,eventType,eventCode:eventNumber||null,severity:sev,observedAt,observedAtSource:normalizedTime.source,sourceIpStatus,destinationIpStatus,host:str(host,255)||null,sourceIp:srcIp,destinationIp:dstIp,username,message,sourceIntegration:str(e.sourceIntegration??e.source_integration??source,160),dataOrigin:str(e.dataOrigin??e.data_origin??"UNVERIFIED",40),eventData:scrub(eventData)};
  return {organizationId:org,collectorId,eventId,dedupKey,source,eventType,severity:sev,observedAt,receivedAt:new Date().toISOString(),host:normalized.host as string|null,sourceIp:srcIp,destinationIp:dstIp,username,message,normalized,raw};
 }
 async function collector(req:Request,env:EventEnv,header="Authorization"):Promise<CollectorRow|null>{
@@ -88,9 +92,10 @@ async function collector(req:Request,env:EventEnv,header="Authorization"):Promis
 async function enqueue(env:EventEnv,org:string,cid:string|null,source:string,events:unknown[]){
  if(!env.EVENTS_QUEUE)throw new Error("Event queue binding is unavailable.");
  if(!Array.isArray(events)||events.length<1||events.length>100)throw new Error("Provide between 1 and 100 events.");
- const messages=await Promise.all(events.map(async body=>({body:await normalize(org,cid,source,body)})));
- await env.EVENTS_QUEUE.sendBatch(messages);
- return messages.length;
+ const normalized=await Promise.all(events.map(body=>normalize(org,cid,source,body)));
+ const messages=await encodeEventBatches(normalized);
+ await env.EVENTS_QUEUE.sendBatch(messages.map(body=>({body})));
+ return normalized.length;
 }
 async function collectorIngest(req:Request,env:EventEnv){
  const c=await collector(req,env);if(!c)return json({error:"Invalid or revoked collector token."},401);
@@ -144,57 +149,84 @@ export async function handleEventRoute(req:Request,env:EventEnv,path:string):Pro
   const ageFilter=status==="active"?"julianday(received_at)>=julianday('now','-24 hours')":
    status==="archived"?"julianday(received_at)<julianday('now','-24 hours') AND julianday(received_at)>=julianday('now','-30 days')":
    "julianday(received_at)>=julianday('now','-30 days')";
-  const rows=await env.DB.prepare("SELECT event_id,source,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json FROM security_events WHERE org_id=? AND ("+ageFilter+") AND (?='all' OR (?='windows' AND lower(source) IN ('windows_security','sysmon')) OR lower(source)=?) ORDER BY received_at DESC LIMIT ?")
-   .bind(actor.organization_id,source,source,source,limit).all<Record<string,unknown>>();
+  const windowsArchive=WINDOWS_ARCHIVE_EVENT_FILTER_SQL;
+  const rows=await env.DB.prepare("SELECT event_id,source,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json FROM security_events WHERE org_id=? AND ("+ageFilter+") AND (?='all' OR (?='windows' AND (lower(source) IN ('windows_security','sysmon') OR (lower(source)='wazuh' AND "+windowsArchive+"))) OR (?='wazuh_windows' AND lower(source)='wazuh' AND "+windowsArchive+") OR lower(source)=?) ORDER BY received_at DESC LIMIT ?")
+   .bind(actor.organization_id,source,source,source,source,limit).all<Record<string,unknown>>();
   return json({data:rows.results.map(r=>{let normalized:unknown={};try{normalized=JSON.parse(String(r.normalized_json));}catch{}return {...r,normalized};}),retention:{view:status,activeHours:24,totalDays:30,source:source||"all"}});
  }
  return null;
 }
-export async function consumeEventBatch(batch:MessageBatch<NormalizedSecurityEvent>,env:EventEnv):Promise<void>{
+async function processQueuedEvent(env:EventEnv,e:NormalizedSecurityEvent,maxDetectionAttempts:number):Promise<"done"|"retry">{
+ if(!e?.organizationId||!e.dedupKey||!e.eventId||!e.source)throw new Error("Malformed queued event.");
+ await env.DB.prepare("INSERT INTO security_events(id,org_id,event_id,dedup_key,source,collector_id,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,dedup_key) DO NOTHING")
+  .bind(crypto.randomUUID(),e.organizationId,e.eventId,e.dedupKey,e.source,e.collectorId,e.eventType,e.severity,e.observedAt,e.receivedAt,e.host,e.sourceIp,e.destinationIp,e.username,e.message,JSON.stringify(e.normalized),JSON.stringify(e.raw)).run();
+ const row=await env.DB.prepare("SELECT id,detection_status,detection_attempts FROM security_events WHERE org_id=? AND dedup_key=?")
+  .bind(e.organizationId,e.dedupKey).first<{id:string;detection_status:string;detection_attempts:number}>();
+ if(!row)throw new Error("Persisted event could not be read back.");
+ if(row.detection_status==="COMPLETED")return "done";
+ const claimedAt=new Date().toISOString();
+ const staleBefore=new Date(Date.now()-2*60_000).toISOString();
+ const claimed=await env.DB.prepare(
+  "UPDATE security_events SET detection_status='PROCESSING',detection_attempts=detection_attempts+1,detection_started_at=?,detection_last_error=NULL " +
+  "WHERE id=? AND org_id=? AND detection_attempts<? AND (detection_status='PENDING' OR detection_status='FAILED' OR (detection_status='PROCESSING' AND (detection_started_at IS NULL OR detection_started_at<?)))"
+ ).bind(claimedAt,row.id,e.organizationId,maxDetectionAttempts,staleBefore).run();
+ if((claimed.meta?.changes??0)!==1){
+  const latest=await env.DB.prepare("SELECT detection_status,detection_attempts,detection_started_at FROM security_events WHERE id=? AND org_id=?")
+   .bind(row.id,e.organizationId).first<{detection_status:string;detection_attempts:number;detection_started_at:string|null}>();
+  if(latest?.detection_status==="COMPLETED")return "done";
+  const attemptsExhausted=(latest?.detection_attempts??0)>=maxDetectionAttempts;
+  if(latest?.detection_status==="PROCESSING"){
+   const startedAt=Date.parse(latest.detection_started_at??"");
+   const stale=!Number.isFinite(startedAt)||startedAt<Date.now()-2*60_000;
+   if(attemptsExhausted&&stale){
+    await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
+     .bind("Detection retry budget exhausted after a stale processing lease.",row.id,e.organizationId).run();
+    throw new Error("Detection retry budget exhausted; message will be sent to the configured dead-letter queue.");
+   }
+   return "retry";
+  }
+  if(attemptsExhausted){
+   await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status<>'COMPLETED'")
+    .bind("Detection retry budget exhausted.",row.id,e.organizationId).run();
+   throw new Error("Detection retry budget exhausted; message will be sent to the configured dead-letter queue.");
+  }
+  return "retry";
+ }
+ try{
+  await evaluateSecurityEvent(env,row.id);
+  await env.DB.prepare("UPDATE security_events SET detection_status='COMPLETED',detection_processed_at=?,detection_started_at=NULL,detection_last_error=NULL WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
+   .bind(new Date().toISOString(),row.id,e.organizationId).run();
+  return "done";
+ }catch(error){
+  const detail=error instanceof Error?error.message.slice(0,500):"Detection processing failed.";
+  await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
+   .bind(detail,row.id,e.organizationId).run();
+  throw error;
+ }
+}
+
+export async function consumeEventBatch(batch:MessageBatch<EventQueueMessage>,env:EventEnv):Promise<void>{
  const maxDetectionAttempts=5;
  for(const message of batch.messages){
+  let shouldRetry=false;
   try{
-   const e=message.body;
-   if(!e?.organizationId||!e.dedupKey||!e.eventId||!e.source)throw new Error("Malformed queued event.");
-   await env.DB.prepare("INSERT INTO security_events(id,org_id,event_id,dedup_key,source,collector_id,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,dedup_key) DO NOTHING")
-    .bind(crypto.randomUUID(),e.organizationId,e.eventId,e.dedupKey,e.source,e.collectorId,e.eventType,e.severity,e.observedAt,e.receivedAt,e.host,e.sourceIp,e.destinationIp,e.username,e.message,JSON.stringify(e.normalized),JSON.stringify(e.raw)).run();
-   const row=await env.DB.prepare("SELECT id,detection_status,detection_attempts FROM security_events WHERE org_id=? AND dedup_key=?")
-    .bind(e.organizationId,e.dedupKey).first<{id:string;detection_status:string;detection_attempts:number}>();
-   if(!row)throw new Error("Persisted event could not be read back.");
-   if(row.detection_status==="COMPLETED"){message.ack();continue;}
-   const claimed=await env.DB.prepare(
-    "UPDATE security_events SET detection_status='PROCESSING',detection_attempts=detection_attempts+1,detection_started_at=?,detection_last_error=NULL " +
-    "WHERE id=? AND org_id=? AND (detection_status='PENDING' OR (detection_status='FAILED' AND detection_attempts<?) OR (detection_status='PROCESSING' AND detection_started_at<datetime('now','-2 minutes')))"
-   ).bind(new Date().toISOString(),row.id,e.organizationId,maxDetectionAttempts).run();
-   if((claimed.meta?.changes??0)!==1){
-    const latest=await env.DB.prepare("SELECT detection_status,detection_attempts FROM security_events WHERE id=? AND org_id=?")
-     .bind(row.id,e.organizationId).first<{detection_status:string;detection_attempts:number}>();
-    if(latest?.detection_status==="COMPLETED"){message.ack();continue;}
-    if(latest?.detection_status==="PROCESSING"){
-     message.retry({delaySeconds:30});
-     continue;
+   const events=await decodeEventBatch(message.body) as NormalizedSecurityEvent[];
+   if(!Array.isArray(events)||events.length<1||events.length>100)throw new Error("Queued event batch must contain between 1 and 100 events.");
+   for(const event of events){
+    try{
+     const result=await processQueuedEvent(env,event,maxDetectionAttempts);
+     if(result==="retry")shouldRetry=true;
+    }catch(error){
+     shouldRetry=true;
+     console.error("SentinelX event pipeline event failed",{eventId:event?.eventId,error:error instanceof Error?error.message:String(error)});
     }
-    if((latest?.detection_attempts??0)>=maxDetectionAttempts){
-     throw new Error("Detection retry budget exhausted; message will be sent to the configured dead-letter queue.");
-    }
-    message.retry({delaySeconds:30});
-    continue;
-   }
-   try{
-    await evaluateSecurityEvent(env,row.id);
-    await env.DB.prepare("UPDATE security_events SET detection_status='COMPLETED',detection_processed_at=?,detection_started_at=NULL,detection_last_error=NULL WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
-     .bind(new Date().toISOString(),row.id,e.organizationId).run();
-    message.ack();
-   }catch(error){
-    const detail=error instanceof Error?error.message.slice(0,500):"Detection processing failed.";
-    await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
-     .bind(detail,row.id,e.organizationId).run();
-    throw error;
    }
   }catch(error){
-   console.error("SentinelX event pipeline delivery failed",{messageId:message.id,attempts:message.attempts,error:error instanceof Error?error.message:String(error)});
-   message.retry({delaySeconds:eventRetryDelay(message.attempts)});
+   shouldRetry=true;
+   console.error("SentinelX event pipeline batch failed",{messageId:message.id,attempts:message.attempts,error:error instanceof Error?error.message:String(error)});
   }
+  if(shouldRetry)message.retry({delaySeconds:eventRetryDelay(message.attempts)});
+  else message.ack();
  }
 }
 

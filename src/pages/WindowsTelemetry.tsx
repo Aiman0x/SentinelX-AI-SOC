@@ -47,6 +47,7 @@ export default function WindowsTelemetry() {
           <option value="windows">All Windows sources</option>
           <option value="windows_security">Windows Security</option>
           <option value="sysmon">Sysmon</option>
+          <option value="wazuh_windows">Wazuh Windows archive</option>
         </select>
       </label>
     </div>

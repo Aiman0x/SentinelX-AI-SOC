@@ -3,7 +3,7 @@ import { handleAIRoute, runScheduledAIReport, runScheduledMonitoring } from "./a
 import { handleCollectorRoute } from "./collectors";
 import { handleDataRoute } from "./data";
 import { handleConnectorRoute } from "./connectors";
-import { consumeEventBatch, handleEventRoute, NormalizedSecurityEvent, runScheduledRetention } from "./events";
+import { consumeEventBatch, handleEventRoute, type EventQueueMessage, runScheduledRetention } from "./events";
 import { handleDetectionRoute } from "./detections";
 import { handleIncidentReportRoute } from "./incidentReports";
 import { handleThreatIntelRoute, runScheduledThreatIntelEnrichment } from "./threatIntel";
@@ -18,7 +18,7 @@ export interface Env {
   AP_BRIDGE_KEY: string;
   CONFIG_ENCRYPTION_KEY: string;
   INTEGRATION_CONFIGS: KVNamespace;
-  EVENTS_QUEUE: Queue<NormalizedSecurityEvent>;
+  EVENTS_QUEUE: Queue<EventQueueMessage>;
   LOGIN_RATE_LIMITER: { limit: (input: { key: string }) => Promise<{ success: boolean }> };
   AP_READ_DETECTION_FINDINGS_URL: string;
   AP_READ_INVESTIGATIONS_URL: string;
