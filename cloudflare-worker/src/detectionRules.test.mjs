@@ -52,7 +52,7 @@ test("authentication SQL correlates Windows 4625 and 4624 IDs and uses the compo
     insert.run("org1", "WIN01", "203.0.113.9", "alice", "2026-12-07T19:05:00.000Z",
       "windows_event_4624", "An account was successfully logged on", JSON.stringify({ eventData: { EventID: "4624" } }));
 
-    const window = authenticationWindowBounds("2026-12-07T19:05:00.000Z");
+    const window = authenticationWindowBounds("2026-12-07T19:05:45.000Z");
     const params = ["org1", "WIN01", "203.0.113.9", "alice", window.start, window.end];
     const failureQuery = db.prepare(`SELECT COUNT(*) AS n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=? AND observed_at<=? AND ${AUTH_FAILURE_EVENT_FILTER_SQL}`);
     const successQuery = db.prepare(`SELECT COUNT(*) AS n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=? AND observed_at<=? AND ${AUTH_SUCCESS_EVENT_FILTER_SQL}`);
