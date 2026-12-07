@@ -151,7 +151,7 @@ The isolated implementation branch now contains:
 - Node SQLite regression tests for Windows source filtering, Windows authentication correlation, contradictory event-code/message precedence, and index selection.
 
 ### Local validation completed
-- Six focused Node tests passed under Node 22.
+- Seven focused Node tests passed under Node 22.
 - Authentication correlation SQL was executed against in-memory SQLite fixtures; 4625/4624 counts and event-code precedence passed.
 - The query planner selected the composite authentication correlation index in the fixture.
 - The Windows source SQL fixture included Windows Security, Sysmon and Wazuh Windows archive events, while excluding Wazuh Linux archive records.
