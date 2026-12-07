@@ -20,8 +20,10 @@ test("privileged group names are matched without broad generic admin words", () 
 test("Windows event IDs classify failed and successful logons even when messages are generic", () => {
   assert.equal(isAuthenticationFailureEvent("windows_event_4625", "", "4625"), true);
   assert.equal(isAuthenticationFailureEvent("windows_event_4624", "An account logged on", "4624"), false);
+  assert.equal(isAuthenticationFailureEvent("windows_event_4624", "An account failed to log on", "4624"), false);
   assert.equal(isAuthenticationSuccessEvent("windows_event_4624", "", "4624"), true);
   assert.equal(isAuthenticationSuccessEvent("windows_event_4625", "An account failed to log on", "4625"), false);
+  assert.equal(isAuthenticationSuccessEvent("windows_event_4625", "An account successfully logged on", "4625"), false);
   assert.equal(isAuthenticationFailureEvent("Authentication failure", "", null), true);
 });
 
