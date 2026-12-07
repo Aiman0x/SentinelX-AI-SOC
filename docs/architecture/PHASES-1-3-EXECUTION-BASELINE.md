@@ -40,7 +40,9 @@ Read-only Cloudflare checks observed:
 | Queue backlog | 2,731 messages; oldest message 2026-12-07 19:06:13 UTC |
 | Dead-letter queue | 12 messages; oldest 2026-12-07 19:23:01 UTC |
 
-The D1 event processing snapshot showed 24,932 completed events, 26 processing events, and 1 pending event. At least 21 processing rows were older than five minutes in that snapshot. Queue metrics independently confirmed a material backlog. This is not yet a real-time processing pass.
+The D1 event processing snapshot showed 24,932 completed events, 26 processing events, and 1 pending event. A later check found 37 processing rows with one detection attempt and no recorded error. At least 21 processing rows were older than five minutes. Queue metrics independently confirmed a material backlog. This is not yet a real-time processing pass.
+
+A read-only peek of the 12 DLQ messages found all were valid `wazuh / windows_event_5379` payloads with matching D1 rows still marked `PROCESSING` and no stored error. This is consistent with consumer invocations being interrupted before their batch finished; the exact runtime cause still requires post-deployment log verification. The 12 DLQ messages have not been acknowledged, purged or replayed.
 
 The production event stream is predominantly Wazuh. The last observed `windows_security` source event was 2026-11-14. No live Sysmon, Suricata, or Zeek event source was observed. The Linux collector heartbeat confirms the poller bridge is active; it does not prove every other endpoint collector is installed or healthy.
 
