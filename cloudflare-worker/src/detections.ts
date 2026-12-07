@@ -1,7 +1,7 @@
 import { currentUser } from "./auth";
 import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 import { calculateIncidentRisk } from "./riskScoring.mjs";
-import { isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
+import { authenticationWindowBounds, isAuthenticationFailureEvent, isAuthenticationSuccessEvent, isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
 import { buildRuleFeedbackMetric, normalizeFeedbackDisposition } from "./feedbackMetrics.mjs";
 
 type Severity = "critical"|"high"|"medium"|"low"|"info";
@@ -15,6 +15,8 @@ const enc=new TextEncoder();
 const hash=async(v:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(v)))).map(x=>x.toString(16).padStart(2,"0")).join("");
 const parse=(s:string)=>{try{return JSON.parse(s);}catch{return {};}};
 const safe=(v:unknown)=>typeof v==="string"?v.slice(0,4000):v==null?"":String(v).slice(0,4000);
+const AUTH_FAILURE_EVENT_FILTER="(lower(event_type) LIKE '%fail%' OR lower(event_type)='windows_failed_login' OR lower(event_type)='windows_event_4625' OR json_extract(normalized_json,'$.eventCode')='4625' OR lower(message) LIKE '%failed to log on%')";
+const AUTH_SUCCESS_EVENT_FILTER="(lower(event_type) LIKE '%success%' OR lower(event_type)='windows_successful_login' OR lower(event_type)='windows_event_4624' OR json_extract(normalized_json,'$.eventCode')='4624' OR lower(message) LIKE '%successfully logged on%')";
 function severityRank(s:string){return ({info:1,low:2,medium:3,high:4,critical:5} as Record<string,number>)[s]||1;}
 function worst(a:Severity,b:Severity):Severity{return severityRank(a)>=severityRank(b)?a:b;}
 function flatten(obj:unknown,prefix="",out:Record<string,unknown>={}):Record<string,unknown>{
@@ -97,6 +99,9 @@ function incidentFingerprint(org:string,rule:string,e:EventRow){
 async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>}>>{
  const ev=parse(e.normalized_json) as Record<string,unknown>;const raw=parse(e.raw_json);const text=(e.event_type+" "+e.message).toLowerCase();const out=[];
  const eventCode=windowsEventCode(e,ev,raw);
+ const authWindow=authenticationWindowBounds(e.observed_at);
+ const windowStart=authWindow?.start??e.observed_at;
+ const windowEnd=authWindow?.end??e.observed_at;
  const logonType=String(deepField(ev,["logonType","logon_type"])??deepField(raw,["logonType","logon_type"])??"");
  const processName=String(deepField(ev,["processName","process_name","image","processPath"])??deepField(raw,["processName","process_name","image","processPath"])??"");
  const remoteSourceIp=e.source_ip??deepField(ev,["ipAddress","sourceIp","srcIp"])??deepField(raw,["ipAddress","sourceIp","srcIp"]);
@@ -112,10 +117,10 @@ async function builtinMatches(db:D1Database,e:EventRow):Promise<Array<{key:strin
  const remoteAdminShare=(eventCode==="5140"||eventCode==="5145")&&adminShare;
  const count=async(sql:string,...args:unknown[])=>{const r=await db.prepare(sql).bind(...args).first<{n:number}>();return Number(r?.n||0);};
  const sourceIp=String(e.source_ip||'').toLowerCase();const isLoopback=sourceIp==='127.0.0.1'||sourceIp==='::1'||sourceIp==='::ffff:127.0.0.1';const hasIdentity=Boolean(e.username||(e.source_ip&&!isLoopback));
- const isFailureEvent=/fail|4625/.test(text);const isSuccessEvent=/success|4624/.test(text);
- const failures=hasIdentity&&(isFailureEvent||isSuccessEvent)?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
+ const isFailureEvent=isAuthenticationFailureEvent(e.event_type,e.message,eventCode);const isSuccessEvent=isAuthenticationSuccessEvent(e.event_type,e.message,eventCode);
+ const failures=hasIdentity&&(isFailureEvent||isSuccessEvent)?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=? AND observed_at<=? AND "+AUTH_FAILURE_EVENT_FILTER+"",e.org_id,e.host,e.source_ip,e.username,windowStart,windowEnd):0;
  if(failures>=5&&isFailureEvent)out.push({key:"SX-AUTH-001",title:"Repeated Authentication Failures",description:`${failures} failed authentication events for the same user/source within 10 minutes.`,severity:"high" as Severity,confidence:88,mitre:[{id:"T1110",name:"Brute Force"}]});
- const success=hasIdentity&&isSuccessEvent?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
+ const success=hasIdentity&&isSuccessEvent?await count("SELECT COUNT(*) n FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND "+AUTH_SUCCESS_EVENT_FILTER+"",e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at):0;
  if(failures>=3&&success>0&&isSuccessEvent)out.push({key:"SX-AUTH-002",title:"Failed Logons Followed by Success",description:`${failures} failed logons followed by a successful logon for the same account/source within 10 minutes.`,severity:"critical",confidence:94,mitre:[{id:"T1110",name:"Brute Force"},{id:"T1078",name:"Valid Accounts"}]});
  const sprayAccounts=e.source_ip&&isFailureEvent?await count("SELECT COUNT(DISTINCT lower(trim(username))) n FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND trim(username)<>'' AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')",e.org_id,e.source_ip,e.observed_at,e.observed_at):0;
  const sprayFinding=passwordSprayFinding(sprayAccounts);
@@ -179,6 +184,9 @@ async function loadThreatIntelContext(env:Env,e:EventRow):Promise<IntelContext>{
 }
 async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;description:string;severity:Severity;confidence:number;mitre:Array<{id:string;name:string}>},sourceRuleType="builtin",intelContext?:IntelContext){
  const key=incidentFingerprint(e.org_id,rule.key,e);const incidentId=uuid();const now=e.observed_at;
+ const authWindow=authenticationWindowBounds(e.observed_at);
+ const windowStart=authWindow?.start??e.observed_at;
+ const windowEnd=authWindow?.end??e.observed_at;
  await env.DB.prepare("INSERT INTO security_incidents(id,org_id,incident_key,title,description,severity,confidence,first_seen,last_seen,event_count,host,username,source_ip,mitre_json,detection_json) VALUES(?,?,?,?,?,?,?,?,?,0,?,?,?, ?,?) ON CONFLICT(org_id,incident_key) DO UPDATE SET severity=CASE WHEN (CASE excluded.severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 ELSE 1 END)>(CASE security_incidents.severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 ELSE 1 END) THEN excluded.severity ELSE security_incidents.severity END,confidence=MAX(security_incidents.confidence,excluded.confidence),first_seen=MIN(security_incidents.first_seen,excluded.first_seen),last_seen=MAX(security_incidents.last_seen,excluded.last_seen),mitre_json=excluded.mitre_json,title=excluded.title,description=excluded.description,status='open',updated_at=CURRENT_TIMESTAMP")
  .bind(incidentId,e.org_id,key,rule.title,rule.description,rule.severity,rule.confidence,now,now,rule.key==="SX-AUTH-003"?null:e.host,rule.key==="SX-AUTH-003"?null:e.username,e.source_ip,JSON.stringify(rule.mitre),JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType})).run();
  const incident=await env.DB.prepare("SELECT id,severity,confidence FROM security_incidents WHERE org_id=? AND incident_key=?").bind(e.org_id,key).first<{id:string;severity:Severity;confidence:number}>();if(!incident)return;
@@ -187,7 +195,7 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
   const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND source_ip IS ? AND username IS NOT NULL AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND (lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login') ORDER BY observed_at LIMIT 100").bind(e.org_id,e.source_ip,e.observed_at,e.observed_at).all<EventRow>();
   if(rows.results.length)related=rows.results;
  } else if(rule.key==="SX-AUTH-001"||rule.key==="SX-AUTH-002"){
-  const eventFilter=rule.key==="SX-AUTH-001"?"(lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login')":"(lower(event_type) LIKE '%fail%' OR event_type='windows_failed_login' OR lower(event_type) LIKE '%success%' OR event_type='windows_successful_login')";
+  const eventFilter=rule.key==="SX-AUTH-001"?AUTH_FAILURE_EVENT_FILTER:"("+AUTH_FAILURE_EVENT_FILTER+" OR "+AUTH_SUCCESS_EVENT_FILTER+")";
   const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND julianday(observed_at)>=julianday(?,'-10 minutes') AND julianday(observed_at)<=julianday(?) AND "+eventFilter+" ORDER BY observed_at LIMIT 100").bind(e.org_id,e.host,e.source_ip,e.username,e.observed_at,e.observed_at).all<EventRow>();
   if(rows.results.length)related=rows.results;
  }
