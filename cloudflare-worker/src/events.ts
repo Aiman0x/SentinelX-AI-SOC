@@ -13,7 +13,7 @@ export type NormalizedSecurityEvent = {
   normalized: Record<string,unknown>; raw: Record<string,unknown>;
 };
 type CompressedEventBatch = { kind:"sentinelx.event_batch.v1"; encoding:"gzip+base64"; count:number; payload:string };
-type EventQueueMessage = NormalizedSecurityEvent | CompressedEventBatch | { kind:"sentinelx.event_batch.v1"; events:NormalizedSecurityEvent[] };
+export type EventQueueMessage = NormalizedSecurityEvent | CompressedEventBatch | { kind:"sentinelx.event_batch.v1"; events:NormalizedSecurityEvent[] };
 type EventEnv = { DB:D1Database; EVENTS_QUEUE:Queue<EventQueueMessage>; AP_BRIDGE_KEY:string; ALLOWED_ORIGIN:string };
 type CollectorRow = { id:string; org_id:string; is_paused:number };
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
