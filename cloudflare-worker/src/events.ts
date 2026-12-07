@@ -2,6 +2,7 @@ import { currentUser } from "./auth";
 import { evaluateSecurityEvent } from "./detections";
 import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs";
 import { WINDOWS_ARCHIVE_EVENT_FILTER_SQL } from "./eventFilters.mjs";
+import { decodeEventBatch, encodeEventBatches } from "./eventBatch.mjs";
 import { eventRetryDelay } from "./orchestration.mjs";
 
 export type NormalizedSecurityEvent = {
@@ -11,7 +12,9 @@ export type NormalizedSecurityEvent = {
   destinationIp: string|null; username: string|null; message: string;
   normalized: Record<string,unknown>; raw: Record<string,unknown>;
 };
-type EventEnv = { DB:D1Database; EVENTS_QUEUE:Queue<NormalizedSecurityEvent>; AP_BRIDGE_KEY:string; ALLOWED_ORIGIN:string };
+type CompressedEventBatch = { kind:"sentinelx.event_batch.v1"; encoding:"gzip+base64"; count:number; payload:string };
+type EventQueueMessage = NormalizedSecurityEvent | CompressedEventBatch | { kind:"sentinelx.event_batch.v1"; events:NormalizedSecurityEvent[] };
+type EventEnv = { DB:D1Database; EVENTS_QUEUE:Queue<EventQueueMessage>; AP_BRIDGE_KEY:string; ALLOWED_ORIGIN:string };
 type CollectorRow = { id:string; org_id:string; is_paused:number };
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
 const enc=new TextEncoder();
@@ -89,9 +92,10 @@ async function collector(req:Request,env:EventEnv,header="Authorization"):Promis
 async function enqueue(env:EventEnv,org:string,cid:string|null,source:string,events:unknown[]){
  if(!env.EVENTS_QUEUE)throw new Error("Event queue binding is unavailable.");
  if(!Array.isArray(events)||events.length<1||events.length>100)throw new Error("Provide between 1 and 100 events.");
- const messages=await Promise.all(events.map(async body=>({body:await normalize(org,cid,source,body)})));
- await env.EVENTS_QUEUE.sendBatch(messages);
- return messages.length;
+ const normalized=await Promise.all(events.map(body=>normalize(org,cid,source,body)));
+ const messages=await encodeEventBatches(normalized);
+ await env.EVENTS_QUEUE.sendBatch(messages.map(body=>({body})));
+ return normalized.length;
 }
 async function collectorIngest(req:Request,env:EventEnv){
  const c=await collector(req,env);if(!c)return json({error:"Invalid or revoked collector token."},401);
