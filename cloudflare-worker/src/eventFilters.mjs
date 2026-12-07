@@ -1,4 +1,4 @@
-export const WINDOWS_ARCHIVE_EVENT_FILTER_SQL = "lower(event_type) LIKE 'windows_event_%'";
+export const WINDOWS_ARCHIVE_EVENT_FILTER_SQL = "lower(event_type) GLOB 'windows_event_*'";
 
 export function matchesWindowsTelemetrySource(source, eventType) {
   const normalizedSource = String(source ?? "").toLowerCase();
