@@ -12,3 +12,23 @@ export function isPrivilegedGroupName(value) {
   if (typeof value !== "string") return false;
   return /(?:domain admins|enterprise admins|schema admins|administrators|account operators|server operators|backup operators|dnsadmins)/i.test(value);
 }
+
+export function isAuthenticationFailureEvent(eventType, message, eventCode) {
+  const text = [eventType, message, eventCode].map(value => String(value ?? "")).join(" ");
+  return /4625|fail(?:ed|ure)?|authentication failure/i.test(text);
+}
+
+export function isAuthenticationSuccessEvent(eventType, message, eventCode) {
+  const text = [eventType, message, eventCode].map(value => String(value ?? "")).join(" ");
+  return /4624|success/i.test(text);
+}
+
+export function authenticationWindowBounds(observedAt, minutes = 10) {
+  const endMs = Date.parse(String(observedAt ?? ""));
+  const duration = Math.max(1, Math.min(60, Number(minutes) || 10)) * 60_000;
+  if (!Number.isFinite(endMs)) return null;
+  return {
+    start: new Date(endMs - duration).toISOString(),
+    end: new Date(endMs).toISOString()
+  };
+}
