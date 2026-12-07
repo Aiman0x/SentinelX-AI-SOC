@@ -164,19 +164,31 @@ export async function consumeEventBatch(batch:MessageBatch<NormalizedSecurityEve
     .bind(e.organizationId,e.dedupKey).first<{id:string;detection_status:string;detection_attempts:number}>();
    if(!row)throw new Error("Persisted event could not be read back.");
    if(row.detection_status==="COMPLETED"){message.ack();continue;}
+   const claimedAt=new Date().toISOString();
+   const staleBefore=new Date(Date.now()-2*60_000).toISOString();
    const claimed=await env.DB.prepare(
     "UPDATE security_events SET detection_status='PROCESSING',detection_attempts=detection_attempts+1,detection_started_at=?,detection_last_error=NULL " +
-    "WHERE id=? AND org_id=? AND (detection_status='PENDING' OR (detection_status='FAILED' AND detection_attempts<?) OR (detection_status='PROCESSING' AND detection_started_at<datetime('now','-2 minutes')))"
-   ).bind(new Date().toISOString(),row.id,e.organizationId,maxDetectionAttempts).run();
+    "WHERE id=? AND org_id=? AND detection_attempts<? AND (detection_status='PENDING' OR detection_status='FAILED' OR (detection_status='PROCESSING' AND (detection_started_at IS NULL OR detection_started_at<?)))"
+   ).bind(claimedAt,row.id,e.organizationId,maxDetectionAttempts,staleBefore).run();
    if((claimed.meta?.changes??0)!==1){
-    const latest=await env.DB.prepare("SELECT detection_status,detection_attempts FROM security_events WHERE id=? AND org_id=?")
-     .bind(row.id,e.organizationId).first<{detection_status:string;detection_attempts:number}>();
+    const latest=await env.DB.prepare("SELECT detection_status,detection_attempts,detection_started_at FROM security_events WHERE id=? AND org_id=?")
+     .bind(row.id,e.organizationId).first<{detection_status:string;detection_attempts:number;detection_started_at:string|null}>();
     if(latest?.detection_status==="COMPLETED"){message.ack();continue;}
+    const attemptsExhausted=(latest?.detection_attempts??0)>=maxDetectionAttempts;
     if(latest?.detection_status==="PROCESSING"){
+     const startedAt=Date.parse(latest.detection_started_at??"");
+     const stale=!Number.isFinite(startedAt)||startedAt<Date.now()-2*60_000;
+     if(attemptsExhausted&&stale){
+      await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status='PROCESSING'")
+       .bind("Detection retry budget exhausted after a stale processing lease.",row.id,e.organizationId).run();
+      throw new Error("Detection retry budget exhausted; message will be sent to the configured dead-letter queue.");
+     }
      message.retry({delaySeconds:30});
      continue;
     }
-    if((latest?.detection_attempts??0)>=maxDetectionAttempts){
+    if(attemptsExhausted){
+     await env.DB.prepare("UPDATE security_events SET detection_status='FAILED',detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status<>'COMPLETED'")
+      .bind("Detection retry budget exhausted.",row.id,e.organizationId).run();
      throw new Error("Detection retry budget exhausted; message will be sent to the configured dead-letter queue.");
     }
     message.retry({delaySeconds:30});
