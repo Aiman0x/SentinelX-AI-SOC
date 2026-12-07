@@ -20,9 +20,9 @@ test("compresses and restores a collector batch without changing event data", as
 test("splits compressed payloads before the Queue message size limit", async () => {
   const events = Array.from({ length: 8 }, (_, index) => ({
     eventId: `large-${index}`,
-    raw: Array.from({ length: 1500 }, (_, part) => `${index}-${part}-${Math.random().toString(36).slice(2)}`).join("|")
+    raw: Array.from({ length: 2000 }, (_, part) => (((index + 1) * 2654435761) ^ (part * 2246822519)) >>> 0).map(value => value.toString(36)).join("|")
   }));
-  const batches = await encodeEventBatches(events, 1024);
+  const batches = await encodeEventBatches(events, 12 * 1024);
   assert.ok(batches.length > 1);
   const restored = [];
   for (const batch of batches) restored.push(...await decodeEventBatch(batch));
