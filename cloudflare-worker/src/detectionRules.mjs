@@ -14,12 +14,18 @@ export function isPrivilegedGroupName(value) {
 }
 
 export function isAuthenticationFailureEvent(eventType, message, eventCode) {
-  const text = [eventType, message, eventCode].map(value => String(value ?? "")).join(" ");
+  const code = String(eventCode ?? "");
+  if (code === "4625") return true;
+  if (code === "4624") return false;
+  const text = [eventType, message].map(value => String(value ?? "")).join(" ");
   return /4625|fail(?:ed|ure)?|authentication failure/i.test(text);
 }
 
 export function isAuthenticationSuccessEvent(eventType, message, eventCode) {
-  const text = [eventType, message, eventCode].map(value => String(value ?? "")).join(" ");
+  const code = String(eventCode ?? "");
+  if (code === "4624") return true;
+  if (code === "4625") return false;
+  const text = [eventType, message].map(value => String(value ?? "")).join(" ");
   return /4624|success/i.test(text);
 }
 
