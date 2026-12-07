@@ -1,7 +1,7 @@
 import { currentUser } from "./auth";
 import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 import { calculateIncidentRisk } from "./riskScoring.mjs";
-import { authenticationWindowBounds, isAuthenticationFailureEvent, isAuthenticationSuccessEvent, isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
+import { AUTH_FAILURE_EVENT_FILTER_SQL, AUTH_SUCCESS_EVENT_FILTER_SQL, authenticationWindowBounds, isAuthenticationFailureEvent, isAuthenticationSuccessEvent, isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
 import { buildRuleFeedbackMetric, normalizeFeedbackDisposition } from "./feedbackMetrics.mjs";
 
 type Severity = "critical"|"high"|"medium"|"low"|"info";
