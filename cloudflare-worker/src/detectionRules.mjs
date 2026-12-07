@@ -38,3 +38,7 @@ export function authenticationWindowBounds(observedAt, minutes = 10) {
     end: new Date(endMs).toISOString()
   };
 }
+
+export const AUTH_FAILURE_EVENT_FILTER_SQL = "(lower(event_type) LIKE '%fail%' OR lower(event_type)='windows_failed_login' OR lower(event_type)='windows_event_4625' OR json_extract(normalized_json,'$.eventCode')='4625' OR json_extract(normalized_json,'$.eventData.EventID')='4625' OR json_extract(normalized_json,'$.eventData.eventID')='4625' OR (lower(message) LIKE '%failed to log on%' AND COALESCE(json_extract(normalized_json,'$.eventCode'),json_extract(normalized_json,'$.eventData.EventID'),json_extract(normalized_json,'$.eventData.eventID'),'')<>'4624'))";
+
+export const AUTH_SUCCESS_EVENT_FILTER_SQL = "(lower(event_type) LIKE '%success%' OR lower(event_type)='windows_successful_login' OR lower(event_type)='windows_event_4624' OR json_extract(normalized_json,'$.eventCode')='4624' OR json_extract(normalized_json,'$.eventData.EventID')='4624' OR json_extract(normalized_json,'$.eventData.eventID')='4624' OR (lower(message) LIKE '%successfully logged on%' AND COALESCE(json_extract(normalized_json,'$.eventCode'),json_extract(normalized_json,'$.eventData.EventID'),json_extract(normalized_json,'$.eventData.eventID'),'')<>'4625'))";
