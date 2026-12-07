@@ -139,19 +139,20 @@ The production event stream is predominantly Wazuh. The last observed `windows_s
 - Merge/deploy only after CI is green; then verify Worker version, health endpoint, new event receipt, queue metrics, detection completion and frontend data.
 - If a release fails, revert the Worker code/config to the previous verified version; never delete production events or incidents as a rollback strategy.
 
-## 9. Implementation staged in PR #72
+## 9. Implementation staged in PR #73
 
 The isolated implementation branch now contains:
 
 - `schemaVersion 1.2` normalized events with a canonical `eventCode`.
 - A Windows Telemetry source filter that includes Wazuh archive event types beginning `windows_event_` while excluding Linux Wazuh archive records.
-- Queue consumer settings changed from batch size 50 / concurrency 2 to batch size 10 / bounded concurrency 10 / 2-second batch timeout. This is intended to reduce long sequential batches while keeping D1 concurrency bounded.
+- Queue consumer settings were changed live from batch size 50 / concurrency 2 to batch size 10 / bounded concurrency 10 / 2-second batch wait. The main backlog dropped from 2,731 to 1,418 in the first observation, but DLQ grew from 12 to 41; this is not yet accepted as stable.
 - Authentication failure/success SQL filters that recognize Event IDs 4625/4624 in both the new canonical field and legacy nested event data.
 - Canonical UTC ISO look-back bounds and two additive D1 correlation indexes.
+- Fix the queue stale-lease comparison: the old code compared ISO timestamps containing `T` with SQLite `datetime()` values containing a space, so stale PROCESSING rows were not reclaimable. The new claim logic compares ISO-to-ISO, caps attempts, and marks exhausted stale leases FAILED.
 - Node SQLite regression tests for Windows source filtering, Windows authentication correlation, contradictory event-code/message precedence, and index selection.
 
 ### Local validation completed
-- Seven focused Node tests passed under Node 22.
+- Eight focused Node tests passed under Node 22.
 - Authentication correlation SQL was executed against in-memory SQLite fixtures; 4625/4624 counts and event-code precedence passed.
 - The query planner selected the composite authentication correlation index in the fixture.
 - The Windows source SQL fixture included Windows Security, Sysmon and Wazuh Windows archive events, while excluding Wazuh Linux archive records.
@@ -162,7 +163,7 @@ The isolated implementation branch now contains:
 - GitHub PR validation and Worker dry-run must complete.
 - Apply migration `0010_detection_correlation_indexes.sql` once to production D1 and record it in `d1_migrations`.
 - Merge and deploy the Worker.
-- Verify the live Queue consumer settings, drain the main queue, replay the 12 preserved DLQ messages only after the new consumer is live, and verify D1 processing status.
+- Re-verify the live Queue consumer settings after Worker deploy, drain the main queue, replay the 41 preserved DLQ messages only after the stale-lease fix is live, and verify D1 processing status.
 - Verify live Windows archive events appear in the Windows Telemetry page and run a controlled 4625/4624 detection validation without leaving synthetic events in the tenant database.
 
-**Current state:** implementation is staged in PR #72; production Worker, D1 schema and Queue settings have not yet been changed by this PR.
+**Current state:** implementation is staged in PR #73. Live Queue consumer settings have been changed directly and verified; Worker code and the D1 index migration are not yet deployed. The 41 DLQ messages remain preserved and must be replayed only after the stale-lease fix is live.
