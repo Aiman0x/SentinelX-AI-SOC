@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
+import { authenticationWindowBounds, isAuthenticationFailureEvent, isAuthenticationSuccessEvent, isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
 
 test("password spray threshold and severity are explicit", () => {
   assert.equal(passwordSprayFinding(4), null);
