@@ -145,7 +145,7 @@ The isolated implementation branch now contains:
 
 - `schemaVersion 1.2` normalized events with a canonical `eventCode`.
 - A Windows Telemetry source filter that includes Wazuh archive event types beginning `windows_event_` while excluding Linux Wazuh archive records.
-- Queue consumer settings were changed live from batch size 50 / concurrency 2 to batch size 10 / bounded concurrency 10 / 2-second batch wait. The main backlog dropped from 2,731 to 1,418 in the first observation, but DLQ grew from 12 to 41; this is not yet accepted as stable.
+- Queue consumer settings were changed live from batch size 50 / concurrency 2 to batch size 1 / bounded concurrency 10 / 1-second batch wait. The main backlog dropped from 2,731 to 49, while DLQ grew to 54 because the stale-lease code fix is not deployed yet; this is not yet accepted as stable.
 - Authentication failure/success SQL filters that recognize Event IDs 4625/4624 in both the new canonical field and legacy nested event data.
 - Canonical UTC ISO look-back bounds and two additive D1 correlation indexes.
 - Fix the queue stale-lease comparison: the old code compared ISO timestamps containing `T` with SQLite `datetime()` values containing a space, so stale PROCESSING rows were not reclaimable. The new claim logic compares ISO-to-ISO, caps attempts, and marks exhausted stale leases FAILED.
@@ -161,9 +161,9 @@ The isolated implementation branch now contains:
 
 ### Still required before Phase 1–3 can be marked deployed
 - GitHub PR validation and Worker dry-run must complete.
-- Apply migration `0010_detection_correlation_indexes.sql` once to production D1 and record it in `d1_migrations`.
+- Confirm production D1 still records migration `0010_detection_correlation_indexes.sql` and both indexes remain present.
 - Merge and deploy the Worker.
-- Re-verify the live Queue consumer settings after Worker deploy, drain the main queue, replay the 41 preserved DLQ messages only after the stale-lease fix is live, and verify D1 processing status.
+- Re-verify the live Queue consumer settings after Worker deploy, drain the main queue, replay the 54 preserved DLQ messages only after the stale-lease fix is live, and verify D1 processing status.
 - Verify live Windows archive events appear in the Windows Telemetry page and run a controlled 4625/4624 detection validation without leaving synthetic events in the tenant database.
 
-**Current state:** implementation is staged in PR #73. Live Queue consumer settings have been changed directly and verified; Worker code and the D1 index migration are not yet deployed. The 41 DLQ messages remain preserved and must be replayed only after the stale-lease fix is live.
+**Current state:** implementation is staged in PR #73. Live Queue consumer settings have been changed directly and verified; D1 migration 0010 and both indexes are applied and verified in production. Worker code is not yet deployed. The 54 DLQ messages remain preserved and must be replayed only after the stale-lease fix is live.
