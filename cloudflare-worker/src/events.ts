@@ -254,20 +254,23 @@ export async function runScheduledEventRecovery(env: EventEnv): Promise<void> {
   "(detection_status='PROCESSING' AND (detection_started_at IS NULL OR detection_started_at<?))) " +
   "ORDER BY org_id LIMIT 100"
  ).bind(maxDetectionAttempts,staleBefore).all<{org_id:string}>();
- let recovered=0,failed=0,examined=0;
+ let recovered=0,failed=0,examined=0,remaining=20;
+ const perTenantLimit=organizations.results.length>1?5:20;
  for(const organization of organizations.results){
+  if(remaining<=0)break;
   const rows=await env.DB.prepare(
    "SELECT id,org_id,event_id,dedup_key,source,collector_id,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json " +
    "FROM security_events WHERE org_id=? AND detection_attempts<? AND (" +
    "detection_status IN ('PENDING','FAILED') OR " +
    "(detection_status='PROCESSING' AND (detection_started_at IS NULL OR detection_started_at<?))) " +
-   "ORDER BY received_at ASC LIMIT 20"
-  ).bind(organization.org_id,maxDetectionAttempts,staleBefore).all<{
+   "ORDER BY received_at ASC LIMIT ?"
+  ).bind(organization.org_id,maxDetectionAttempts,staleBefore,Math.min(perTenantLimit,remaining)).all<{
    id:string;org_id:string;event_id:string;dedup_key:string;source:string;collector_id:string|null;
    event_type:string;severity:NormalizedSecurityEvent["severity"];observed_at:string;received_at:string;
    host:string|null;source_ip:string|null;destination_ip:string|null;username:string|null;message:string;
    normalized_json:string;raw_json:string;
   }>();
+  remaining-=rows.results.length;
   for(const row of rows.results){
    examined++;
    let normalized:Record<string,unknown>,raw:Record<string,unknown>;
