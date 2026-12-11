@@ -324,7 +324,7 @@ export async function getAgentToolCatalog(request: Request, env: ConnectorEnv) {
       : false;
     const configured = collectorBacked || Boolean(await env.INTEGRATION_CONFIGS.get(key));
     if (!configured) continue;
-    const healthRaw = await env.INTEGRATION_CONFIGS.get(key + ":health") ?? await latestCollectorHealth(env, actor.organization_id, adapter.id);
+    const healthRaw = await latestCollectorHealth(env, actor.organization_id, adapter.id) ?? await env.INTEGRATION_CONFIGS.get(key + ":health");
     let healthState: "verified" | "unverified" | "failed" = "unverified";
     if (healthRaw) {
       try { const h = JSON.parse(healthRaw); healthState = h.ok === true ? "verified" : "failed"; } catch { healthState = "failed"; }
@@ -444,7 +444,7 @@ export async function handleConnectorRoute(request:Request,env:ConnectorEnv,path
       const collectorBacked=(adapter.id==="windows_security"||adapter.id==="sysmon"||adapter.id==="wazuh")
         ? Boolean(await env.DB.prepare("SELECT id FROM host_collectors WHERE org_id=? AND revoked_at IS NULL AND is_paused=0 AND (?=0 OR platform='linux') LIMIT 1").bind(actor.organization_id,adapter.id==="wazuh"?1:0).first())
         : false;
-      const healthRaw=await env.INTEGRATION_CONFIGS.get(key+":health") ?? await latestCollectorHealth(env, actor.organization_id, adapter.id);
+      const healthRaw=await latestCollectorHealth(env, actor.organization_id, adapter.id) ?? await env.INTEGRATION_CONFIGS.get(key+":health");
       const health=healthRaw?JSON.parse(healthRaw):null;
       let configuredKeys:string[]=[];
       if(raw) { try { configuredKeys=Object.keys(await unseal(raw,env.CONFIG_ENCRYPTION_KEY,key)); } catch {} }
