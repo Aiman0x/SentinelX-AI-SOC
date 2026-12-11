@@ -148,7 +148,11 @@ async function integrationConfigSummary(env: Env, organizationId: string): Promi
       const storageKey = integrationConfigKey(organizationId, id);
       const encrypted = await env.INTEGRATION_CONFIGS.get(storageKey);
       const healthRaw = await env.INTEGRATION_CONFIGS.get(storageKey + ":health");
-      const health = healthRaw ? JSON.parse(healthRaw) as { ok: boolean; message: string; checkedAt: string } : undefined;
+      const collectorHealth = await env.DB.prepare(
+        "SELECT health_json FROM collector_integration_health WHERE org_id=? AND integration_id=? ORDER BY checked_at DESC LIMIT 1"
+      ).bind(organizationId, id).first<{health_json:string}>();
+      const effectiveHealthRaw = collectorHealth?.health_json ?? healthRaw ?? null;
+      const health = effectiveHealthRaw ? JSON.parse(effectiveHealthRaw) as { ok: boolean; message: string; checkedAt: string } : undefined;
       if (!encrypted || !env.CONFIG_ENCRYPTION_KEY) { result[id] = { configured: false, values: {}, keys: [], health }; continue; }
       const values = await decryptConfig(encrypted, env.CONFIG_ENCRYPTION_KEY, storageKey);
       const publicValues = Object.fromEntries(Object.entries(values).filter(([key]) => !/(password|secret|token|api.?key|private.?key|credential)/i.test(key)));
