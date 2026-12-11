@@ -88,7 +88,14 @@ async function saved(context: AdapterContext, id: string) {
   return unseal(raw,context.env.CONFIG_ENCRYPTION_KEY,key);
 }
 function health(context: AdapterContext,id:string,result:AdapterResult) {
+  // Manual connector test results are low-frequency configuration metadata.
   return context.env.INTEGRATION_CONFIGS.put(storageKey(context.actor,id)+":health",JSON.stringify(result));
+}
+async function latestCollectorHealth(env: ConnectorEnv, orgId: string, integrationId: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    "SELECT health_json FROM collector_integration_health WHERE org_id=? AND integration_id=? ORDER BY checked_at DESC LIMIT 1"
+  ).bind(orgId, integrationId).first<{health_json:string}>();
+  return row?.health_json ?? null;
 }
 const field = (key:string,label:string,placeholder:string,type:FieldSchema["type"]="text",required=false,help?:string):FieldSchema => ({key,label,placeholder,type,required,help});
 function threatAdapter(id:"virustotal"|"abuseipdb"|"urlscan"):ToolAdapter {
@@ -164,7 +171,7 @@ function hostAdapter(id:"wazuh"|"sysmon"|"windows_security"|"suricata"|"zeek"|"c
     async disconnect(context) { await disconnectStored(context, id); },
     async test(context) {
       if(id==="wazuh") {
-        const raw=await context.env.INTEGRATION_CONFIGS.get(context.actor.organization_id+":wazuh:health");
+        const raw=await latestCollectorHealth(context.env,context.actor.organization_id,"wazuh") ?? await context.env.INTEGRATION_CONFIGS.get(context.actor.organization_id+":wazuh:health");
         if(!raw) {
           const missing={ok:false,message:"No Wazuh poller heartbeat received yet. Enroll the Linux Wazuh VM and start its poller.",checkedAt:now()};
           await health(context,id,missing); return missing;
@@ -184,7 +191,7 @@ function hostAdapter(id:"wazuh"|"sysmon"|"windows_security"|"suricata"|"zeek"|"c
         const result={ok:!!latest&&age>=0&&age<10*60_000,message:!latest?"No Windows Security events received yet. Start the enrolled Windows collector.":age>=10*60_000?"Windows Security telemetry is stale.":"Windows Security events are arriving from the enrolled host.",checkedAt:now(),details:latest?{lastEventAt:latest.observed_at,eventType:latest.event_type,host:latest.host}:undefined};
         await health(context,id,result); return result;
       }
-      const raw=await context.env.INTEGRATION_CONFIGS.get(context.actor.organization_id+":"+id+":health");
+      const raw=await latestCollectorHealth(context.env,context.actor.organization_id,id) ?? await context.env.INTEGRATION_CONFIGS.get(context.actor.organization_id+":"+id+":health");
       if(!raw) {
         const missing={ok:false,message:"No recent host collector health report. Install/enroll the collector on the sensor first.",checkedAt:now()};
         await health(context,id,missing); return missing;
@@ -317,7 +324,7 @@ export async function getAgentToolCatalog(request: Request, env: ConnectorEnv) {
       : false;
     const configured = collectorBacked || Boolean(await env.INTEGRATION_CONFIGS.get(key));
     if (!configured) continue;
-    const healthRaw = await env.INTEGRATION_CONFIGS.get(key + ":health");
+    const healthRaw = await env.INTEGRATION_CONFIGS.get(key + ":health") ?? await latestCollectorHealth(env, actor.organization_id, adapter.id);
     let healthState: "verified" | "unverified" | "failed" = "unverified";
     if (healthRaw) {
       try { const h = JSON.parse(healthRaw); healthState = h.ok === true ? "verified" : "failed"; } catch { healthState = "failed"; }
@@ -437,7 +444,7 @@ export async function handleConnectorRoute(request:Request,env:ConnectorEnv,path
       const collectorBacked=(adapter.id==="windows_security"||adapter.id==="sysmon"||adapter.id==="wazuh")
         ? Boolean(await env.DB.prepare("SELECT id FROM host_collectors WHERE org_id=? AND revoked_at IS NULL AND is_paused=0 AND (?=0 OR platform='linux') LIMIT 1").bind(actor.organization_id,adapter.id==="wazuh"?1:0).first())
         : false;
-      const healthRaw=await env.INTEGRATION_CONFIGS.get(key+":health");
+      const healthRaw=await env.INTEGRATION_CONFIGS.get(key+":health") ?? await latestCollectorHealth(env, actor.organization_id, adapter.id);
       const health=healthRaw?JSON.parse(healthRaw):null;
       let configuredKeys:string[]=[];
       if(raw) { try { configuredKeys=Object.keys(await unseal(raw,env.CONFIG_ENCRYPTION_KEY,key)); } catch {} }
