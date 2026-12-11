@@ -20,6 +20,7 @@ The D1 migration `cloudflare-worker/migrations/0002_soc_data.sql` creates the SO
 - `soc_records` (findings, telemetry, incoming events, evidence, integrations, assets, rules, investigations, timeline and other extensible records)
 - `audit_logs`
 - `host_collectors`
+- `collector_integration_health` (recurring collector health snapshots; D1-backed to avoid per-heartbeat KV writes)
 - `organization_memberships`
 - `auth_sessions`
 - `auth_audit_log` (nullable `org_id` only for pre-authentication events)
@@ -65,10 +66,11 @@ Security telemetry enters one tenant-scoped pipeline:
 - Both paths validate and normalize events, then publish to Cloudflare Queue `sentinelx-events`. A successful HTTP `202` means queued for processing, not yet persisted.
 - The queue consumer writes the normalized event and sanitized raw event to D1 `security_events`. Unique `(org_id,dedup_key)` prevents duplicate delivery from creating duplicate rows.
 - The common schema includes schema version, source, event ID/type, severity, observed/received timestamps, host, source/destination IP, username and message. Raw source data is retained after secret-field scrubbing.
-- Queue delivery uses bounded retry/backoff (up to ten queue deliveries); per-event detection attempts are separately capped at five. Exhausted messages are routed to `sentinelx-events-dlq` for inspection/replay. Queue retention is configured by Cloudflare Queue settings.
+- Queue delivery uses bounded retry/backoff (up to ten queue deliveries); per-event detection attempts are separately capped at five. Exhausted messages enter `sentinelx-events-dlq`; a bounded recovery consumer reprocesses retained security events and routes repeated failures to `sentinelx-events-dlq-recovery`.
+- Wazuh raw archive intake filters routine OS noise before queueing while preserving Windows Security/Sysmon and Linux authentication/audit events. Wazuh alert documents and other integration sources are not filtered.
 - `GET /api/events?limit=100` returns only the authenticated user's organization events.
 
-The Worker owns the queue consumer. The D1 table is created by migration `0004_security_events.sql`; on the currently connected production database this schema was applied and verified. Do not send a tenant/org ID in event payloads to select a tenant.
+The Worker owns the queue consumer. The D1 table is created by migration `0004_security_events.sql`; recurring collector health is stored in `collector_integration_health` by migration `0011_collector_integration_health.sql`. Both schemas are applied and verified in production. Do not send a tenant/org ID in event payloads to select a tenant.
 
 ## Collector setup
 
@@ -96,7 +98,7 @@ For the existing Windows PowerShell collector, add the organization token to the
 - `deploy-worker.yml` builds the frontend and deploys the Worker + static assets on code pushes to `main`.
 - **The deploy workflow does not apply D1 migrations.** Apply pending SQL migrations to the configured D1 database separately, in order, after verifying the target database and current schema. Do not assume a Worker deployment also migrates the database.
 - Before a release is considered live, verify the deployed Worker version, API health, static UI, D1 schema, collector heartbeat, a real queued event and the report/feedback routes. See `docs/DEPLOYMENT_RUNBOOK.md`.
-- The connected production database has the complete schema for every migration currently in `cloudflare-worker/migrations/`. Its `d1_migrations` ledger has been reconciled with all 11 migration files (including 0008 and 0009), so the migration runner will not replay already-applied DDL. Future migrations must be added as new numbered files and applied to the intended remote D1 database before deploying code that depends on them.
+- The connected production database has the complete schema for every migration currently in `cloudflare-worker/migrations/`. Its `d1_migrations` ledger has been reconciled with all 13 migration files (including 0008, 0009, 0010 and 0011), so the migration runner will not replay already-applied DDL. Future migrations must be added as new numbered files and applied to the intended remote D1 database before deploying code that depends on them.
 
 
 ## Connect your tools — connector framework
