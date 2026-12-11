@@ -1,7 +1,7 @@
 # Phase 3 — Detection, Risk and Correlation
 
 **Branch:** `phase-3/detection-risk-correlation`  
-**Status:** Implementation and validation in progress.
+**Status:** Deployed to production Worker version 133; automated validation passed. Controlled live failed-login/password-spray validation remains pending.
 
 ## Delivered in this phase branch
 
@@ -25,11 +25,11 @@
 - The score, label, model version, factor contributions and threat-intelligence summary are stored in the incident's existing `detection_json`; no schema migration is required.
 - `GET /api/incidents` now exposes `rule_key`, `risk_score` and `risk_label`. Case summaries show the heuristic score and explicitly state that it is not a probability.
 
-## Validation to run
+## Validation status
 
-- Node unit tests cover risk-score bounds, monotonic corroboration, threat-intelligence adjustments and probability disclaimer.
-- Worker validation must also pass existing normalization/public-IP tests, frontend build, Worker dry-run and Wazuh poller checks.
-- Before production release, exercise controlled failed-login and password-spray events and confirm the incident grouping, 10-minute window, risk factors and case UI.
+- Node unit tests cover risk-score bounds, monotonic corroboration, threat-intelligence adjustments, probability disclaimer, Windows event normalization and authentication correlation. GitHub Actions Worker bundle, GUI typecheck/build and poller checks passed.
+- Production telemetry contains 493 normalized `windows_event_4624` records; the current Wazuh stream has no normalized `windows_event_4625` record. The 4625 and 4624 correlation fixtures pass in tests, but a controlled live failed-login/password-spray exercise is still required before calling the detection fully validated end to end.
+- Scheduled AI triage is restricted to high/critical alert/finding records; ordinary informational events do not trigger automatic AI triage.
 
 ## Limitations
 
