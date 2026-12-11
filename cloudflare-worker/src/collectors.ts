@@ -68,6 +68,8 @@ async function removeCollector(env: CollectorEnv, collectorId: string, organizat
       if (health.sensorId === collectorId) await env.INTEGRATION_CONFIGS.delete(key);
     } catch { /* Ignore malformed health cache entries. */ }
   }
+  await env.DB.prepare("DELETE FROM collector_integration_health WHERE collector_id=? AND org_id=?")
+    .bind(collectorId, organizationId).run();
   await env.DB.prepare("DELETE FROM host_collectors WHERE id=? AND org_id=?")
     .bind(collectorId, organizationId).run();
   return true;
@@ -163,7 +165,12 @@ async function receiveHeartbeat(req: Request, env: CollectorEnv) {
       return { name: String(c.name || "check").slice(0, 60), status: ["pass","fail","warn","unknown"].includes(String(c.status)) ? String(c.status) : "unknown", detail: String(c.detail || "").slice(0, 240) };
     }) : [];
     const health = { ok: status === "healthy", status, message: "Host collector reported " + status + ".", checkedAt: observedAt, sensorId: row.id, checks, version: typeof result.version === "string" ? result.version.slice(0, 80) : null, metrics: result.metrics && typeof result.metrics === "object" ? result.metrics : {} };
-    await env.INTEGRATION_CONFIGS.put(row.org_id + ":" + integrationId + ":health", JSON.stringify(health));
+    // Heartbeat health is telemetry, not configuration: keep it in D1 rather
+    // than spending a KV put on every collector poll.
+    await env.DB.prepare(
+      "INSERT INTO collector_integration_health(org_id,collector_id,integration_id,health_json,checked_at) VALUES(?,?,?,?,?) " +
+      "ON CONFLICT(org_id,collector_id,integration_id) DO UPDATE SET health_json=excluded.health_json,checked_at=excluded.checked_at"
+    ).bind(row.org_id, row.id, integrationId, JSON.stringify(health), observedAt).run();
     accepted.push(integrationId);
   }
   await env.DB.prepare("UPDATE host_collectors SET last_seen_at=? WHERE id=?").bind(new Date().toISOString(), row.id).run();
