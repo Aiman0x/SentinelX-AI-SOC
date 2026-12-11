@@ -372,7 +372,10 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
       }
       if (integrationId === "wazuh") {
         if (!env.INTEGRATION_CONFIGS) return reply({ ok: false, unavailable: true, message: "Secure integration health storage is unavailable." }, 200, cors);
-        const rawHealth = await env.INTEGRATION_CONFIGS.get(integrationConfigKey(actor.organization_id, "wazuh") + ":health");
+        const collectorHealth = await env.DB.prepare(
+          "SELECT health_json FROM collector_integration_health WHERE org_id=? AND integration_id=? ORDER BY checked_at DESC LIMIT 1"
+        ).bind(actor.organization_id, "wazuh").first<{ health_json: string }>();
+        const rawHealth = collectorHealth?.health_json ?? await env.INTEGRATION_CONFIGS.get(integrationConfigKey(actor.organization_id, "wazuh") + ":health");
         if (!rawHealth) return reply({ ok: false, unavailable: true, message: "No Wazuh poller heartbeat received yet. Enroll your Linux Wazuh VM and start the poller." }, 200, cors);
         try {
           const health = JSON.parse(rawHealth) as { ok?: boolean; status?: string; checkedAt?: string; sensorId?: string; message?: string; metrics?: Record<string, unknown>; checks?: unknown[]; version?: string };
@@ -387,7 +390,10 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
       }
       if (integrationId !== "wazuh") {
         if (!["sysmon", "clamav", "yara", "suricata", "zeek"].includes(integrationId) || !env.INTEGRATION_CONFIGS) return reply({ ok: false, unavailable: true, message: "This integration has no live adapter." }, 200, cors);
-        const rawHealth = await env.INTEGRATION_CONFIGS.get(integrationConfigKey((await currentUser(request, env))!.organization_id, integrationId) + ":health");
+        const collectorHealth = await env.DB.prepare(
+          "SELECT health_json FROM collector_integration_health WHERE org_id=? AND integration_id=? ORDER BY checked_at DESC LIMIT 1"
+        ).bind(actor.organization_id, integrationId).first<{ health_json: string }>();
+        const rawHealth = collectorHealth?.health_json ?? await env.INTEGRATION_CONFIGS.get(integrationConfigKey(actor.organization_id, integrationId) + ":health");
         if (!rawHealth) return reply({ ok: false, unavailable: true, message: "No host collector has reported this tool yet. Enroll a collector and run it on the host where the tool is installed." }, 200, cors);
         try {
           const health = JSON.parse(rawHealth) as { ok?: boolean; status?: string; checkedAt?: string; message?: string };
