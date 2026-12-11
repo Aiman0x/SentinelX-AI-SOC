@@ -342,7 +342,6 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
    return {id:item.id,eventRowId:item.event_row_id,ruleKey:item.rule_key,type:item.evidence_type,capturedAt:item.captured_at,expectedHash:item.sha256,actualHash,verified:actualHash===item.sha256};
   }));
   const assessment=buildCorrelationAssessment(eventRows.results,evidenceChecks);
-  const linkedEventIds=new Set(eventRows.results.map(item=>String(item.id)));
   const evidenceByEvent=new Map<string,number>();
   for(const item of evidenceChecks){const id=String(item.eventRowId??"");if(id)evidenceByEvent.set(id,(evidenceByEvent.get(id)||0)+1);}
   const timeline=eventRows.results.map(item=>({...item,evidenceCount:evidenceByEvent.get(String(item.id))||0}));
