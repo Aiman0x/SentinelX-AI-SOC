@@ -222,7 +222,12 @@ export async function consumeEventBatch(batch:MessageBatch<EventQueueMessage>,en
   try{
    const events=await decodeEventBatch(message.body) as NormalizedSecurityEvent[];
    if(!Array.isArray(events)||events.length<1||events.length>100)throw new Error("Queued event batch must contain between 1 and 100 events.");
+   let filteredArchiveEvents=0;
    for(const event of events){
+    if(event?.source==="wazuh"&&!shouldIngestWazuhArchiveEvent(event.normalized)){
+     filteredArchiveEvents++;
+     continue;
+    }
     try{
      const result=await processQueuedEvent(env,event,maxDetectionAttempts);
      if(result==="retry")shouldRetry=true;
@@ -231,6 +236,7 @@ export async function consumeEventBatch(batch:MessageBatch<EventQueueMessage>,en
      console.error("SentinelX event pipeline event failed",{eventId:event?.eventId,error:error instanceof Error?error.message:String(error)});
     }
    }
+   if(filteredArchiveEvents)console.log("SentinelX filtered legacy Wazuh archive noise",{messageId:message.id,filtered:filteredArchiveEvents});
   }catch(error){
    shouldRetry=true;
    console.error("SentinelX event pipeline batch failed",{messageId:message.id,attempts:message.attempts,error:error instanceof Error?error.message:String(error)});
