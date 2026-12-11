@@ -3,7 +3,7 @@ import { handleAIRoute, runScheduledAIReport, runScheduledMonitoring } from "./a
 import { handleCollectorRoute } from "./collectors";
 import { handleDataRoute } from "./data";
 import { handleConnectorRoute } from "./connectors";
-import { consumeEventBatch, handleEventRoute, type EventQueueMessage, runScheduledRetention } from "./events";
+import { consumeEventBatch, handleEventRoute, type EventQueueMessage, runScheduledEventRecovery, runScheduledRetention } from "./events";
 import { handleDetectionRoute } from "./detections";
 import { handleIncidentReportRoute } from "./incidentReports";
 import { handleThreatIntelRoute, runScheduledThreatIntelEnrichment } from "./threatIntel";
@@ -451,6 +451,6 @@ export default {
     await consumeEventBatch(batch, env);
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(Promise.all([runScheduledAIReport(controller.cron, env), runScheduledMonitoring(env), ...(controller.cron === "*/1 * * * *" ? [runScheduledThreatIntelEnrichment(env)] : []), ...(controller.cron === "0 * * * *" ? [runScheduledRetention(env)] : [])]).then(() => undefined));
+    ctx.waitUntil(Promise.all([runScheduledAIReport(controller.cron, env), runScheduledMonitoring(env), ...(controller.cron === "*/1 * * * *" ? [runScheduledThreatIntelEnrichment(env), runScheduledEventRecovery(env)] : []), ...(controller.cron === "0 * * * *" ? [runScheduledRetention(env)] : [])]).then(() => undefined));
   },
 };

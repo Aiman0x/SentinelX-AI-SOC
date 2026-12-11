@@ -49,3 +49,14 @@ max_retries = 10
 retry_delay = 10
 max_concurrency = 10
 dead_letter_queue = "sentinelx-events-dlq"
+
+# Controlled recovery consumer: successful events are persisted before DLQ acknowledgement.
+# Any repeatedly failing recovery messages are preserved in a separate queue.
+[[queues.consumers]]
+queue = "sentinelx-events-dlq"
+max_batch_size = 1
+max_batch_timeout = 1
+max_retries = 10
+retry_delay = 10
+max_concurrency = 2
+dead_letter_queue = "sentinelx-events-dlq-recovery"

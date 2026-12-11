@@ -222,7 +222,12 @@ export async function consumeEventBatch(batch:MessageBatch<EventQueueMessage>,en
   try{
    const events=await decodeEventBatch(message.body) as NormalizedSecurityEvent[];
    if(!Array.isArray(events)||events.length<1||events.length>100)throw new Error("Queued event batch must contain between 1 and 100 events.");
+   let filteredArchiveEvents=0;
    for(const event of events){
+    if(event?.source==="wazuh"&&!shouldIngestWazuhArchiveEvent(event.normalized)){
+     filteredArchiveEvents++;
+     continue;
+    }
     try{
      const result=await processQueuedEvent(env,event,maxDetectionAttempts);
      if(result==="retry")shouldRetry=true;
@@ -231,6 +236,7 @@ export async function consumeEventBatch(batch:MessageBatch<EventQueueMessage>,en
      console.error("SentinelX event pipeline event failed",{eventId:event?.eventId,error:error instanceof Error?error.message:String(error)});
     }
    }
+   if(filteredArchiveEvents)console.log("SentinelX filtered legacy Wazuh archive noise",{messageId:message.id,filtered:filteredArchiveEvents});
   }catch(error){
    shouldRetry=true;
    console.error("SentinelX event pipeline batch failed",{messageId:message.id,attempts:message.attempts,error:error instanceof Error?error.message:String(error)});
@@ -238,6 +244,67 @@ export async function consumeEventBatch(batch:MessageBatch<EventQueueMessage>,en
   if(shouldRetry)message.retry({delaySeconds:eventRetryDelay(message.attempts)});
   else message.ack();
  }
+}
+
+/**
+ * Recover D1 events whose queue delivery was interrupted or moved to the DLQ.
+ * The operation is bounded per tenant and reuses the same idempotent detection
+ * lease used by the Queue consumer. It never deletes or changes the Queue/DLQ.
+ */
+export async function runScheduledEventRecovery(env: EventEnv): Promise<void> {
+ const maxDetectionAttempts=5;
+ const staleBefore=new Date(Date.now()-2*60_000).toISOString();
+ const organizations=await env.DB.prepare(
+  "SELECT DISTINCT org_id FROM security_events WHERE detection_attempts<? AND (" +
+  "detection_status IN ('PENDING','FAILED') OR " +
+  "(detection_status='PROCESSING' AND (detection_started_at IS NULL OR detection_started_at<?))) " +
+  "ORDER BY org_id LIMIT 100"
+ ).bind(maxDetectionAttempts,staleBefore).all<{org_id:string}>();
+ let recovered=0,failed=0,examined=0,remaining=20;
+ const perTenantLimit=organizations.results.length>1?5:20;
+ for(const organization of organizations.results){
+  if(remaining<=0)break;
+  const rows=await env.DB.prepare(
+   "SELECT id,org_id,event_id,dedup_key,source,collector_id,event_type,severity,observed_at,received_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json " +
+   "FROM security_events WHERE org_id=? AND detection_attempts<? AND (" +
+   "detection_status IN ('PENDING','FAILED') OR " +
+   "(detection_status='PROCESSING' AND (detection_started_at IS NULL OR detection_started_at<?))) " +
+   "ORDER BY received_at ASC LIMIT ?"
+  ).bind(organization.org_id,maxDetectionAttempts,staleBefore,Math.min(perTenantLimit,remaining)).all<{
+   id:string;org_id:string;event_id:string;dedup_key:string;source:string;collector_id:string|null;
+   event_type:string;severity:NormalizedSecurityEvent["severity"];observed_at:string;received_at:string;
+   host:string|null;source_ip:string|null;destination_ip:string|null;username:string|null;message:string;
+   normalized_json:string;raw_json:string;
+  }>();
+  remaining-=rows.results.length;
+  for(const row of rows.results){
+   examined++;
+   let normalized:Record<string,unknown>,raw:Record<string,unknown>;
+   try{
+    normalized=JSON.parse(row.normalized_json) as Record<string,unknown>;
+    raw=JSON.parse(row.raw_json) as Record<string,unknown>;
+   }catch{
+    await env.DB.prepare(
+     "UPDATE security_events SET detection_status='FAILED',detection_attempts=5,detection_started_at=NULL,detection_last_error=? WHERE id=? AND org_id=? AND detection_status<>'COMPLETED'"
+    ).bind("Scheduled recovery could not parse the persisted event payload.",row.id,row.org_id).run();
+    failed++;
+    continue;
+   }
+   const event:NormalizedSecurityEvent={
+    organizationId:row.org_id,collectorId:row.collector_id,eventId:row.event_id,dedupKey:row.dedup_key,
+    source:row.source,eventType:row.event_type,severity:row.severity,observedAt:row.observed_at,
+    receivedAt:row.received_at,host:row.host,sourceIp:row.source_ip,destinationIp:row.destination_ip,
+    username:row.username,message:row.message,normalized,raw
+   };
+   try{
+    const result=await processQueuedEvent(env,event,maxDetectionAttempts);
+    if(result==="done")recovered++;
+   }catch{
+    failed++;
+   }
+  }
+ }
+ if(examined)console.log("SentinelX scheduled event recovery completed",{examined,recovered,failed});
 }
 
 /** Daily retention: keep events for 30 days; the API exposes the first 24h as active and the remainder as archived. */
