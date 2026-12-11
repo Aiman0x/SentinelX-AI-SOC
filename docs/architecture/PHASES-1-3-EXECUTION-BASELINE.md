@@ -168,3 +168,16 @@ The isolated implementation branch now contains:
 - Verify live Windows archive events appear in the deployed Windows Telemetry page and run a controlled 4625/4624 detection validation without leaving synthetic events in the tenant database.
 
 **Current state:** PR #73 is merged to main at `390267301364fa32d5bc52b4ee9de2402ce5c152`. Worker version 128 is active at 100%; the GUI assets and API gateway deployment succeeded, and the deployed API smoke test passed. GitHub validation run 47904918687 also passed. D1 migration 0010 and both indexes are applied and verified. The live Queue consumer is batch size 1 / concurrency 10 / 1-second wait; the four secret bindings were preserved. Main Queue backlog is 0; DLQ contains 77 preserved messages; D1 shows 26,143 COMPLETED and 53 PROCESSING events. The Free-tier daily Queue operation limit was reached, so DLQ replay was rejected and no messages were acknowledged.
+
+
+## Production addendum — 2026-12-11
+
+- **Worker:** version 133 is deployed at 100%. The PR validation pipeline (Node tests, GUI typecheck/build and Worker bundle) passed.
+- **D1:** 13 migration filenames are applied and reconciled in `d1_migrations`. Migration `0011_collector_integration_health.sql` adds tenant/collector-scoped health snapshots.
+- **KV quota:** recurring collector heartbeat health writes were moved from Workers KV to D1. The legacy KV Wazuh health value stopped changing after the rollout, while the D1 heartbeat timestamp continues to refresh. Remaining KV writes are explicit configuration or manual connector-test actions, not every heartbeat.
+- **Free-tier intake:** Wazuh raw archive noise is filtered before Queue insertion. Windows Security/Sysmon and Linux authentication/audit records are retained; routine service/OS noise is excluded. A recent poll read 9 raw archive records and queued 4. Wazuh alert documents and other sources remain unfiltered.
+- **Queue recovery:** the main queue backlog is at or near zero. A bounded consumer is draining the preserved historical DLQ; repeated failures are routed to `sentinelx-events-dlq-recovery`. The recovery queue remained empty during verification. No manual purge was performed.
+- **Detection recovery:** a scheduled, idempotent D1 recovery job processes up to 20 stale PENDING/FAILED/PROCESSING rows per minute without new Queue sends or LLM calls. Production last-hour telemetry was COMPLETED with no new PENDING rows in that window.
+- **Detection/triage policy:** deterministic event detection runs on ingested security telemetry. Scheduled AI triage is limited to high/critical alert/finding records, not every incoming event.
+- **Remaining live acceptance gate:** current production telemetry has 493 normalized Windows 4624 events but no current normalized 4625 event. The 4625/4624 correlation unit fixtures pass; one controlled failed-login event (and a multi-account spray test if desired) must still be generated on the enrolled Windows endpoint to validate the complete live path. No synthetic production event was inserted.
+- **Data integrity:** no security event, incident, user, session, connector credential, or queue/DLQ message was manually purged. No sample/demo security events were found in the production event table.
