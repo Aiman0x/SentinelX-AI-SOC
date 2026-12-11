@@ -44,3 +44,12 @@ test("deduplicates identity dimensions and ignores missing values", () => {
   assert.equal(result.accountCount, 1);
   assert.equal(result.sourceIpCount, 1);
 });
+
+test("source names differing only by case are not treated as independent sensors", () => {
+  const result = buildCorrelationAssessment([
+    { source: "Wazuh" },
+    { source: "wazuh" }
+  ], []);
+  assert.equal(result.sourceCount, 1);
+  assert.equal(result.correlationLevel, "single_source_multi_event");
+});
