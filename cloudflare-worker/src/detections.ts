@@ -1,6 +1,7 @@
 import { currentUser } from "./auth";
 import { isPublicIpAddress, normalizeIpAddress } from "./normalization.mjs";
 import { calculateIncidentRisk } from "./riskScoring.mjs";
+import { buildCorrelationAssessment } from "./correlationAssessment.mjs";
 import { AUTH_FAILURE_EVENT_FILTER_SQL, AUTH_SUCCESS_EVENT_FILTER_SQL, authenticationWindowBounds, isAuthenticationFailureEvent, isAuthenticationSuccessEvent, isPrivilegedGroupName, passwordSprayFinding } from "./detectionRules.mjs";
 import { buildRuleFeedbackMetric, normalizeFeedbackDisposition } from "./feedbackMetrics.mjs";
 
@@ -199,13 +200,30 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
   const rows=await env.DB.prepare("SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json FROM security_events WHERE org_id=? AND host IS ? AND source_ip IS ? AND username IS ? AND observed_at>=? AND observed_at<=? AND "+eventFilter+" ORDER BY observed_at LIMIT 100").bind(e.org_id,e.host,e.source_ip,e.username,windowStart,windowEnd).all<EventRow>();
   if(rows.results.length)related=rows.results;
  }
+ // Cross-source corroboration: only attach independent, non-informational telemetry
+ // sharing a non-loopback source IP or the same host+account in a bounded 15-minute window.
+ const correlationStart=new Date(Date.parse(e.observed_at)-15*60_000).toISOString();
+ const correlationEnd=new Date(Date.parse(e.observed_at)+15*60_000).toISOString();
+ const crossSourceRows=await env.DB.prepare(
+  "SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json " +
+  "FROM security_events WHERE org_id=? AND source<>? AND observed_at>=? AND observed_at<=? " +
+  "AND lower(severity) IN ('medium','high','critical') AND (" +
+  "(? IS NOT NULL AND ? NOT IN ('127.0.0.1','::1','::ffff:127.0.0.1') AND source_ip=?) OR " +
+  "(? IS NOT NULL AND ? IS NOT NULL AND lower(host)=lower(?) AND lower(username)=lower(?))) " +
+  "ORDER BY observed_at LIMIT 25"
+ ).bind(e.org_id,e.source,correlationStart,correlationEnd,e.source_ip,e.source_ip,e.source_ip,e.host,e.username,e.host,e.username).all<EventRow>();
+ if(crossSourceRows.results.length){
+  const byId=new Map(related.map(item=>[item.id,item]));
+  for(const item of crossSourceRows.results)byId.set(item.id,item);
+  related=Array.from(byId.values()).slice(0,100);
+ }
  for(const item of related){
   await env.DB.prepare("INSERT OR IGNORE INTO incident_events(org_id,incident_id,event_row_id,rule_key) VALUES(?,?,?,?)").bind(e.org_id,incident.id,item.id,rule.key).run();
   const payload=JSON.stringify({eventId:item.event_id,source:item.source,eventType:item.event_type,severity:item.severity,observedAt:item.observed_at,host:item.host,username:item.username,sourceIp:item.source_ip,destinationIp:item.destination_ip,message:item.message,normalized:parse(item.normalized_json),raw:parse(item.raw_json),rule:{key:rule.key,title:rule.title,description:rule.description},mitre:rule.mitre});
   const digest=await hash(payload);const evidenceId=uuid();
   await env.DB.prepare("INSERT OR IGNORE INTO evidence_records(id,org_id,incident_id,event_row_id,rule_key,evidence_type,captured_at,sha256,payload_json) VALUES(?,?,?,?,?,'event_snapshot',?,?,?)").bind(evidenceId,e.org_id,incident.id,item.id,rule.key,new Date().toISOString(),digest,payload).run();
  }
- const totals=await env.DB.prepare("SELECT COUNT(*) AS event_count,COUNT(DISTINCT e.source) AS source_count FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=? AND ie.incident_id=?").bind(e.org_id,incident.id).first<{event_count:number;source_count:number}>();
+ const totals=await env.DB.prepare("SELECT COUNT(DISTINCT e.id) AS event_count,COUNT(DISTINCT e.source) AS source_count FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=? AND ie.incident_id=?").bind(e.org_id,incident.id).first<{event_count:number;source_count:number}>();
  const evidenceTotal=await env.DB.prepare("SELECT COUNT(*) AS n FROM evidence_records WHERE org_id=? AND incident_id=?").bind(e.org_id,incident.id).first<{n:number}>();
  const eventCount=Number(totals?.event_count||1);
  const sourceCount=Number(totals?.source_count||1);
@@ -213,7 +231,7 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  const threatIntelLevel=intelContext?.level??"none";
  const threatIntelSummary=intelContext?.summary??[];
  const risk=calculateIncidentRisk({severity:incident.severity,confidence:Math.max(Number(incident.confidence||0),confidence),eventCount,sourceCount,threatIntelLevel});
- const detection=JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType,riskScore:risk.score,riskLabel:risk.label,riskModelVersion:risk.modelVersion,riskIsProbability:false,riskFactors:risk.factors,threatIntel:threatIntelSummary});
+ const detection=JSON.stringify({ruleKey:rule.key,ruleType:sourceRuleType,riskScore:risk.score,riskLabel:risk.label,riskModelVersion:risk.modelVersion,riskIsProbability:false,riskFactors:risk.factors,threatIntel:threatIntelSummary,correlation:{windowMinutes:15,eventCount,sourceCount,level:sourceCount>1?"cross_source":eventCount>1?"single_source_multi_event":"single_event",independentSources:sourceCount>1}});
  await env.DB.prepare("UPDATE security_incidents SET event_count=?,evidence_count=?,confidence=MAX(confidence,?),detection_json=?,updated_at=CURRENT_TIMESTAMP WHERE org_id=? AND id=?")
   .bind(eventCount,Number(evidenceTotal?.n||0),confidence,detection,e.org_id,incident.id).run();
 }
@@ -309,6 +327,28 @@ export async function handleDetectionRoute(req:Request,env:Env,path:string):Prom
   const r=await env.DB.prepare(`SELECT si.id,si.incident_key,si.title,si.description,si.severity,si.confidence,CASE WHEN json_valid(si.detection_json) THEN json_extract(si.detection_json,'$.ruleKey') END AS rule_key,CASE WHEN json_valid(si.detection_json) THEN json_extract(si.detection_json,'$.riskScore') END AS risk_score,CASE WHEN json_valid(si.detection_json) THEN json_extract(si.detection_json,'$.riskLabel') END AS risk_label,si.status,si.first_seen,si.last_seen,si.event_count,si.host,si.username,si.source_ip,si.mitre_json,si.evidence_count,si.created_at,si.updated_at,${latestReceived} AS last_received_at,(SELECT group_concat(DISTINCT e.source) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS source_summary,(SELECT group_concat(DISTINCT e.event_id) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id) AS event_ids,(SELECT group_concat(DISTINCT e.source_ip) FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND e.source_ip IS NOT NULL) AS source_ips FROM security_incidents si WHERE si.org_id=? AND (${ageFilter}) AND (?='' OR EXISTS (SELECT 1 FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=si.org_id AND ie.incident_id=si.id AND lower(e.source)=?)) ORDER BY si.last_seen DESC LIMIT ?`)
    .bind(org,source,source,limit).all();
   return json({data:r.results,retention:{view:status,activeHours:24,totalDays:30,source:source||"all"}});
+ }
+ const verificationMatch=path.match(/^\/api\/incidents\/([0-9a-f-]+)\/verification$/i);
+ if(verificationMatch&&req.method==="GET"){
+  const incidentId=verificationMatch[1];
+  const incident=await env.DB.prepare("SELECT id,incident_key,title,severity,confidence,status,first_seen,last_seen,event_count,evidence_count,mitre_json,detection_json FROM security_incidents WHERE org_id=? AND id=?").bind(org,incidentId).first<Record<string,unknown>>();
+  if(!incident)return json({error:"Incident not found."},404);
+  const [eventRows,evidenceRows]=await Promise.all([
+   env.DB.prepare("SELECT e.id,e.event_id,e.source,e.event_type,e.severity,e.observed_at,e.host,e.username,e.source_ip,e.destination_ip,e.message FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id AND e.org_id=ie.org_id WHERE ie.org_id=? AND ie.incident_id=? GROUP BY e.id ORDER BY e.observed_at ASC LIMIT 100").bind(org,incidentId).all<Record<string,unknown>>(),
+   env.DB.prepare("SELECT id,event_row_id,rule_key,evidence_type,captured_at,sha256,payload_json FROM evidence_records WHERE org_id=? AND incident_id=? ORDER BY captured_at ASC LIMIT 200").bind(org,incidentId).all<Record<string,unknown>>()
+  ]);
+  const evidenceChecks=await Promise.all(evidenceRows.results.map(async item=>{
+   const actualHash=await hash(String(item.payload_json??""));
+   return {id:item.id,eventRowId:item.event_row_id,ruleKey:item.rule_key,type:item.evidence_type,capturedAt:item.captured_at,expectedHash:item.sha256,actualHash,verified:actualHash===item.sha256};
+  }));
+  const assessment=buildCorrelationAssessment(eventRows.results,evidenceChecks);
+  const linkedEventIds=new Set(eventRows.results.map(item=>String(item.id)));
+  const evidenceByEvent=new Map<string,number>();
+  for(const item of evidenceChecks){const id=String(item.eventRowId??"");if(id)evidenceByEvent.set(id,(evidenceByEvent.get(id)||0)+1);}
+  const timeline=eventRows.results.map(item=>({...item,evidenceCount:evidenceByEvent.get(String(item.id))||0}));
+  const mitre=parse( String(incident.mitre_json??"[]"));
+  const detection=parse(String(incident.detection_json??"{}")) as Record<string,unknown>;
+  return json({incident:{id:incident.id,title:incident.title,severity:incident.severity,confidence:incident.confidence,status:incident.status,firstSeen:incident.first_seen,lastSeen:incident.last_seen,mitre:Array.isArray(mitre)?mitre:[],riskScore:detection.riskScore??null,riskLabel:detection.riskLabel??null,ruleKey:detection.ruleKey??null},assessment,timeline,evidence:evidenceChecks,limits:{timelineLimit:100,evidenceLimit:200,truncated:timeline.length>=100||evidenceChecks.length>=200,windowMinutes:15,source:"tenant_scoped_D1_records"}});
  }
  const incidentMatch=path.match(/^\/api\/incidents\/([0-9a-f-]+)$/i);if(incidentMatch&&req.method==="GET"){const r=await env.DB.prepare("SELECT * FROM security_incidents WHERE org_id=? AND id=?").bind(org,incidentMatch[1]).first();if(!r)return json({error:"Incident not found."},404);const events=await env.DB.prepare("SELECT e.*,ie.rule_key FROM incident_events ie JOIN security_events e ON e.id=ie.event_row_id WHERE ie.org_id=? AND ie.incident_id=? ORDER BY e.observed_at").bind(org,incidentMatch[1]).all();const evidence=await env.DB.prepare("SELECT id,rule_key,evidence_type,captured_at,sha256,payload_json FROM evidence_records WHERE org_id=? AND incident_id=? ORDER BY captured_at").bind(org,incidentMatch[1]).all();return json({incident:r,events:events.results,evidence:evidence.results});}
  if(path==="/api/evidence/verify"&&req.method==="GET"){const id=new URL(req.url).searchParams.get("id");if(!id)return json({error:"Evidence id required."},400);const r=await env.DB.prepare("SELECT sha256,payload_json FROM evidence_records WHERE org_id=? AND id=?").bind(org,id).first<{sha256:string;payload_json:string}>();if(!r)return json({error:"Evidence not found."},404);const actual=await hash(r.payload_json);return json({verified:actual===r.sha256,expectedHash:r.sha256,actualHash:actual});}
