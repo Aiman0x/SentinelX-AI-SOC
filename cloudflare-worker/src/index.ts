@@ -151,7 +151,7 @@ async function integrationConfigSummary(env: Env, organizationId: string): Promi
       const collectorHealth = await env.DB.prepare(
         "SELECT health_json FROM collector_integration_health WHERE org_id=? AND integration_id=? ORDER BY checked_at DESC LIMIT 1"
       ).bind(organizationId, id).first<{health_json:string}>();
-      const effectiveHealthRaw = healthRaw ?? collectorHealth?.health_json ?? null;
+      const effectiveHealthRaw = collectorHealth?.health_json ?? healthRaw ?? null;
       const health = effectiveHealthRaw ? JSON.parse(effectiveHealthRaw) as { ok: boolean; message: string; checkedAt: string } : undefined;
       if (!encrypted || !env.CONFIG_ENCRYPTION_KEY) { result[id] = { configured: false, values: {}, keys: [], health }; continue; }
       const values = await decryptConfig(encrypted, env.CONFIG_ENCRYPTION_KEY, storageKey);
