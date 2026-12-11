@@ -206,7 +206,7 @@ async function addFinding(env:Env,e:EventRow,rule:{key:string;title:string;descr
  const correlationEnd=new Date(Date.parse(e.observed_at)+15*60_000).toISOString();
  const crossSourceRows=await env.DB.prepare(
   "SELECT id,org_id,event_id,source,event_type,severity,observed_at,host,source_ip,destination_ip,username,message,normalized_json,raw_json " +
-  "FROM security_events WHERE org_id=? AND source<>? AND observed_at>=? AND observed_at<=? " +
+  "FROM security_events WHERE org_id=? AND lower(source)<>lower(?) AND observed_at>=? AND observed_at<=? " +
   "AND lower(severity) IN ('medium','high','critical') AND (" +
   "(? IS NOT NULL AND ? NOT IN ('127.0.0.1','::1','::ffff:127.0.0.1') AND source_ip=?) OR " +
   "(? IS NOT NULL AND ? IS NOT NULL AND lower(host)=lower(?) AND lower(username)=lower(?))) " +
