@@ -69,6 +69,7 @@ Security telemetry enters one tenant-scoped pipeline:
 - Queue delivery uses bounded retry/backoff (up to ten queue deliveries); per-event detection attempts are separately capped at five. Exhausted messages enter `sentinelx-events-dlq`; a bounded recovery consumer reprocesses retained security events and routes repeated failures to `sentinelx-events-dlq-recovery`.
 - Wazuh raw archive intake filters routine OS noise before queueing while preserving Windows Security/Sysmon and Linux authentication/audit events. Wazuh alert documents and other integration sources are not filtered.
 - `GET /api/events?limit=100` returns only the authenticated user's organization events.
+- `GET /api/incidents/:id/verification` returns the tenant-scoped correlated event timeline, source-diversity assessment, evidence SHA-256 verification and explicit evidence limitations.
 
 The Worker owns the queue consumer. The D1 table is created by migration `0004_security_events.sql`; recurring collector health is stored in `collector_integration_health` by migration `0011_collector_integration_health.sql`. Both schemas are applied and verified in production. Do not send a tenant/org ID in event payloads to select a tenant.
 
