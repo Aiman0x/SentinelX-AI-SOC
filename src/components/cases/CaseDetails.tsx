@@ -17,6 +17,18 @@ const STATUSES: CaseStatus[] = ['open', 'investigating', 'contained', 'resolved'
 const listValue = (value: unknown): string[] => Array.isArray(value) ? value.map(item => typeof item === 'string' ? item : JSON.stringify(item)) : [];
 
 type BackendNote = { id: string; note_type?: string; body: string; author: string; created_at: string };
+type VerificationPayload = {
+  incident: { id: string; title: string; severity: string; confidence: number; firstSeen: string; lastSeen: string; mitre: Array<{ id: string; name: string }>; riskScore?: number | null; riskLabel?: string | null; ruleKey?: string | null };
+  assessment: {
+    eventCount: number; sourceCount: number; sources: string[]; hostCount: number; hosts: string[];
+    accountCount: number; accounts: string[]; sourceIpCount: number; sourceIps: string[];
+    firstSeen: string | null; lastSeen: string | null;
+    correlationLevel: string; evidenceCount: number; verifiedEvidenceCount: number;
+    failedEvidenceCount: number; evidenceIntegrity: string; verificationStatus: string; limitations: string[];
+  };
+  timeline: Array<{ id: string; event_id: string; source: string; event_type: string; severity: string; observed_at: string; host: string | null; username: string | null; source_ip: string | null; message: string; evidenceCount: number }>;
+  evidence: Array<{ id: string; ruleKey: string; type: string; capturedAt: string; expectedHash: string; actualHash: string; verified: boolean }>;
+};
 
 export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }: {
   c: SecurityCase; alerts: Alert[]; onClose: () => void; onUpdated?: () => void; readOnly?: boolean;
@@ -33,6 +45,9 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
   const [reportHtml, setReportHtml] = useState<string | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+  const [verification, setVerification] = useState<VerificationPayload | null>(null);
+  const [verificationLoading, setVerificationLoading] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
 
   useEffect(() => {
     setNotes(c.notes);
@@ -42,6 +57,22 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
     setReportHtml(null);
     setReportError(null);
   }, [c.id, c.notes, c.status, c.assignee]);
+
+  useEffect(() => {
+    if (!c.detectionIncident || !isBackendConfigured) {
+      setVerification(null);
+      setVerificationError(null);
+      return;
+    }
+    let cancelled = false;
+    setVerificationLoading(true);
+    setVerificationError(null);
+    apiGet<VerificationPayload>(`/api/incidents/${encodeURIComponent(c.id)}/verification`)
+      .then(result => { if (!cancelled) setVerification(result); })
+      .catch(error => { if (!cancelled) setVerificationError(error instanceof Error ? error.message : 'Could not verify incident evidence.'); })
+      .finally(() => { if (!cancelled) setVerificationLoading(false); });
+    return () => { cancelled = true; };
+  }, [c.id, c.detectionIncident]);
 
   useEffect(() => {
     if (!isBackendConfigured || readOnly || c.detectionIncident) return;
@@ -172,6 +203,57 @@ export function CaseDetails({ c, alerts, onClose, onUpdated, readOnly = false }:
       </Panel>
 
       {c.detectionIncident && <IncidentFeedback incidentId={c.id} />}
+
+      {c.detectionIncident && (
+        <Panel title="Correlation & evidence verification" bodyClass="p-4">
+          {verificationLoading && <p className="text-xs text-sx-mute">Verifying linked events and SHA-256 evidence…</p>}
+          {verificationError && <p className="text-xs text-sx-red">{verificationError}</p>}
+          {!verificationLoading && verification && (
+            <div className="space-y-4">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded border border-sx-line p-3"><div className="label">Linked events</div><div className="mono text-xl">{verification.assessment.eventCount}</div></div>
+                <div className="rounded border border-sx-line p-3"><div className="label">Telemetry sources</div><div className="mono text-xl">{verification.assessment.sourceCount}</div><div className="text-[10px] text-sx-mute">{verification.assessment.sources.join(', ') || 'None recorded'}</div></div>
+                <div className="rounded border border-sx-line p-3"><div className="label">Evidence integrity</div><div className={`text-sm font-semibold ${verification.assessment.evidenceIntegrity === 'verified' ? 'text-sx-ok' : 'text-sx-warn'}`}>{verification.assessment.evidenceIntegrity.replace(/_/g, ' ')}</div><div className="text-[10px] text-sx-mute">{verification.assessment.verifiedEvidenceCount}/{verification.assessment.evidenceCount} hashes verified</div></div>
+                <div className="rounded border border-sx-line p-3"><div className="label">Correlation</div><div className="text-sm font-semibold">{verification.assessment.correlationLevel.replace(/_/g, ' ')}</div><div className="text-[10px] text-sx-mute">15-minute cross-source look-around</div></div>
+              </div>
+              <div>
+                <h3 className="label mb-2">Correlated event timeline</h3>
+                {verification.timeline.length === 0 ? <p className="text-xs text-sx-mute">No linked event records were found.</p> : (
+                  <div className="max-h-80 overflow-auto rounded border border-sx-line">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="sticky top-0 bg-sx-elev text-sx-mute"><tr><th className="p-2">Observed</th><th className="p-2">Source / event</th><th className="p-2">Host / account</th><th className="p-2">Evidence</th></tr></thead>
+                      <tbody>{verification.timeline.map(event => (
+                        <tr key={event.id} className="border-t border-sx-line align-top">
+                          <td className="whitespace-nowrap p-2 mono">{formatDateTime(event.observed_at)}</td>
+                          <td className="p-2"><div className="font-semibold">{event.source}</div><div>{event.event_type}</div><div className="text-sx-mute">{event.severity}</div></td>
+                          <td className="p-2"><div>{event.host || '—'}</div><div className="text-sx-mute">{event.username || event.source_ip || '—'}</div></td>
+                          <td className="p-2 mono">{event.evidenceCount}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+              {verification.evidence.length > 0 && (
+                <div>
+                  <h3 className="label mb-2">Evidence integrity checks</h3>
+                  <ul className="space-y-1">{verification.evidence.map(item => (
+                    <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-sx-line px-3 py-2 text-[11px]">
+                      <span className="mono">{item.ruleKey} · {item.id.slice(0, 12)}</span>
+                      <span className={item.verified ? 'text-sx-ok' : 'text-sx-red'}>{item.verified ? 'SHA-256 verified' : 'HASH MISMATCH'}</span>
+                    </li>
+                  ))}</ul>
+                </div>
+              )}
+              <div>
+                <h3 className="label mb-2">Verification limitations</h3>
+                <ul className="list-disc space-y-1 pl-4 text-[11px] text-sx-mute">{verification.assessment.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+              </div>
+              {verification.incident.mitre.length > 0 && <p className="text-[11px] text-sx-mute">MITRE ATT&CK candidate mappings: {verification.incident.mitre.map(item => `${item.id} — ${item.name}`).join('; ')}. Rule mappings require analyst validation.</p>}
+            </div>
+          )}
+        </Panel>
+      )}
 
       {c.analysis && (
         <Panel title="Historical analysis from the original case record" bodyClass="p-4">
