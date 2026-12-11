@@ -2,7 +2,7 @@ export function buildCorrelationAssessment(events = [], evidence = []) {
   const rows = Array.isArray(events) ? events : [];
   const checks = Array.isArray(evidence) ? evidence : [];
   const unique = (field) => [...new Set(rows.map(row => String(row?.[field] ?? "").trim()).filter(Boolean))].sort();
-  const sources = unique("source");
+  const sources = unique("source").map(value => value.toLowerCase());
   const hosts = unique("host");
   const accounts = unique("username");
   const sourceIps = unique("source_ip");
