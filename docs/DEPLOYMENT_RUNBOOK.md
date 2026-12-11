@@ -15,6 +15,7 @@
 - KV namespace: `INTEGRATION_CONFIGS`
 - Queue producer/consumer: `sentinelx-events`
 - Dead-letter queue: `sentinelx-events-dlq`
+- Recovery dead-letter queue: `sentinelx-events-dlq-recovery`
 - Rate limiter: `LOGIN_RATE_LIMITER`
 - Worker secrets: `BOOTSTRAP_SECRET`, `CONFIG_ENCRYPTION_KEY`, and any explicitly required gateway/bridge credentials
 - Worker vars: `ALLOWED_ORIGIN`, API base configuration and required webhook URLs
@@ -25,7 +26,7 @@ Do not paste secrets into Git, PR comments, logs, screenshots or customer docume
 
 1. Confirm the target account and database name/ID in the Cloudflare dashboard.
 2. Check the current schema and the `d1_migrations` ledger before applying any SQL. Do not assume a migration has run because a Worker deployment succeeded.
-3. **Current connected production database:** the schema for all 11 migration files in `cloudflare-worker/migrations/` was verified, and the matching migration filenames have been recorded in `d1_migrations`. This includes `0008_durable_event_orchestration.sql` and `0009_analyst_feedback.sql`; they must not be replayed.
+3. **Current connected production database:** the schema for all 13 migration files in `cloudflare-worker/migrations/` was verified, and the matching migration filenames have been recorded in `d1_migrations`. This includes `0008_durable_event_orchestration.sql` and `0009_analyst_feedback.sql`; they must not be replayed.
 4. For future releases, apply only pending migrations to the explicitly selected remote database using `npx wrangler d1 migrations apply sentinelx-auth-users --remote --config cloudflare-worker/wrangler.toml`. Review the target database ID and command output before proceeding.
 5. Verify Phase 6 columns using `PRAGMA table_info(security_events)`; confirm `detection_status`, `detection_attempts`, `detection_started_at`, and `detection_last_error`.
 6. Verify Phase 7 table and indexes using `sqlite_master`; confirm `incident_feedback` and its indexes.
@@ -38,7 +39,7 @@ Do not paste secrets into Git, PR comments, logs, screenshots or customer docume
 2. Request `GET /api/health`; expect HTTP 200 and `status: "ok"`. This endpoint intentionally reveals no database or secret details.
 3. Open the deployed SentinelX UI and confirm login and authenticated `/api/auth/me`.
 4. Confirm the active host collector is enrolled and its heartbeat is fresh.
-5. In a controlled test window, ingest one real test event through the collector/queue. Confirm it appears in `security_events` and reaches `detection_status='COMPLETED'`.
+5. In a controlled test window, ingest one real test event through the collector/queue. Confirm it appears in `security_events` and reaches `detection_status='COMPLETED'`. Confirm Wazuh heartbeat health is refreshed from D1 and does not generate a KV put per poll.
 6. Confirm a normal analyst feedback GET/POST works against a valid detection incident and remains tenant-scoped.
 7. Generate an incident report and verify the printable A4 document opens and the browser can save it as PDF.
 8. Check audit logs for the event ingestion, tool calls, feedback and report generation.
