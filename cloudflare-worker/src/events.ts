@@ -4,6 +4,7 @@ import { normalizeEventTimestamp, normalizeIpAddress } from "./normalization.mjs
 import { WINDOWS_ARCHIVE_EVENT_FILTER_SQL } from "./eventFilters.mjs";
 import { decodeEventBatch, encodeEventBatches } from "./eventBatch.mjs";
 import { eventRetryDelay } from "./orchestration.mjs";
+import { shouldIngestWazuhArchiveEvent } from "./archiveFilters.mjs";
 
 export type NormalizedSecurityEvent = {
   organizationId: string; collectorId: string | null; eventId: string; dedupKey: string;
@@ -104,9 +105,16 @@ async function collectorIngest(req:Request,env:EventEnv){
  let body:Record<string,unknown>;try{body=JSON.parse(raw) as Record<string,unknown>;}catch{return json({error:"Invalid JSON."},400);}
  const source=str(body.integrationId??body.source,64).toLowerCase();
  if(!/^[a-z0-9_-]{2,64}$/.test(source))return json({error:"A valid integrationId/source is required."},400);
- try{const accepted=await enqueue(env,c.org_id,c.id,source,Array.isArray(body.events)?body.events:[]);
+ try{
+  const incoming=Array.isArray(body.events)?body.events:[];
+  // Wazuh alerts are always retained. For the raw archive, retain security-relevant
+  // Windows/Sysmon and Linux authentication/audit events; discard routine OS noise
+  // before it consumes Queue and D1 Free-tier capacity.
+  const events=source==="wazuh"?incoming.filter(shouldIngestWazuhArchiveEvent):incoming;
+  const filtered=incoming.length-events.length;
+  const accepted=events.length?await enqueue(env,c.org_id,c.id,source,events):0;
   await env.DB.prepare("UPDATE host_collectors SET last_seen_at=? WHERE id=? AND org_id=?").bind(new Date().toISOString(),c.id,c.org_id).run();
-  return json({accepted,delivery:"queued",organizationScoped:true},202);
+  return json({accepted,filtered,delivery:"queued",organizationScoped:true},202);
  }catch(e){return json({error:e instanceof Error?e.message:"Could not queue events."},400);}
 }
 async function webhookIngest(req:Request,env:EventEnv){
@@ -118,8 +126,10 @@ async function webhookIngest(req:Request,env:EventEnv){
  let body:Record<string,unknown>;try{body=JSON.parse(raw) as Record<string,unknown>;}catch{return json({error:"Invalid JSON."},400);}
  const source=str(body.integrationId??body.source??"activepieces",64).toLowerCase();
  if(!/^[a-z0-9_-]{2,64}$/.test(source))return json({error:"A valid source is required."},400);
- const items=Array.isArray(body.events)?body.events:body.event?[body.event]:[];
- try{return json({accepted:await enqueue(env,c.org_id,c.id,source,items),delivery:"queued",organizationScoped:true},202);}
+ const incoming=Array.isArray(body.events)?body.events:body.event?[body.event]:[];
+ const items=source==="wazuh"?incoming.filter(shouldIngestWazuhArchiveEvent):incoming;
+ const filtered=incoming.length-items.length;
+ try{return json({accepted:items.length?await enqueue(env,c.org_id,c.id,source,items):0,filtered,delivery:"queued",organizationScoped:true},202);}
  catch(e){return json({error:e instanceof Error?e.message:"Could not queue events."},400);}
 }
 export async function handleEventRoute(req:Request,env:EventEnv,path:string):Promise<Response|null>{
